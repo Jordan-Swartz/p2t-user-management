@@ -1,9 +1,10 @@
 # p2t-user-management
 
 Containerized user-records REST API for the P2T Coding Challenge, built with
-FastAPI and Python 3.12. This README covers the current stage only: the project
-foundation, a liveness endpoint and CI. Database, Docker, user endpoints,
-authentication and the browser UI are added in later stages.
+FastAPI, PostgreSQL 17 and Python 3.12. This README covers the current stage
+only: the project foundation, CI, the PostgreSQL schema and migrations.
+Docker, user endpoints, authentication and the browser UI are added in later
+stages.
 
 ## Prerequisites
 
@@ -18,7 +19,12 @@ uv sync --locked
 
 ## Run the API locally
 
+The API needs a PostgreSQL 17 database. Point `DATABASE_URL` at it, apply the
+migrations, then start Uvicorn:
+
 ```bash
+export DATABASE_URL='postgresql+psycopg://USER:PASSWORD@127.0.0.1:5432/DBNAME'
+uv run --locked alembic upgrade head
 uv run --locked uvicorn backend.main:app
 ```
 
@@ -36,9 +42,10 @@ Interactive API docs are at `http://127.0.0.1:8000/docs`.
 Settings are read from environment variables, or from an untracked `.env` file
 in the repository root. Invalid values stop the app at startup.
 
-| Variable   | Default                   | Purpose                        |
-| ---------- | ------------------------- | ------------------------------ |
-| `APP_NAME` | `P2T User Management API` | API title in the OpenAPI docs (1 to 100 characters) |
+| Variable       | Default                   | Purpose                        |
+| -------------- | ------------------------- | ------------------------------ |
+| `APP_NAME`     | `P2T User Management API` | API title in the OpenAPI docs (1 to 100 characters) |
+| `DATABASE_URL` | none (required)           | SQLAlchemy URL, must use `postgresql+psycopg://` and name a database |
 
 ## Lint, format and test
 
@@ -57,7 +64,12 @@ The same commands run in GitHub Actions on every pull request and every push to
 backend/
   main.py          app factory and router wiring (uvicorn entry point)
   settings.py      validated environment settings
+  db.py            engine, request-scoped sessions, connectivity check
+  models.py        SQLAlchemy model for the users table
+  us_states.py     the 50 accepted U.S. state abbreviations
   routes/health.py GET /healthz liveness check
+migrations/        Alembic environment and revisions (alembic.ini at the root)
 tests/
+  conftest.py      shared setup (placeholder DATABASE_URL for unit tests)
   unit/            fast tests with no external services
 ```
