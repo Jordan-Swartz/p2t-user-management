@@ -221,3 +221,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- Project additions -------------------------------------------------------
+# environment variants may hold real configuration; only a template is tracked
+.env.*
+!.env.example
+# macOS Finder metadata
+.DS_Store

@@ -1,0 +1,66 @@
+# -----------------------------------------------------------------------------
+# pyproject.toml
+# -----------------------------------------------------------------------------
+#
+# Python project definition for the P2T user-records API.
+#
+# - Dependencies are resolved and pinned in uv.lock; install with
+#   `uv sync --locked` so local runs and CI use identical versions.
+# - The project is not packaged or published: `backend/` is imported from the
+#   repository root (`uvicorn backend.main:app`), so no build system is declared.
+# - Ruff and pytest settings below are the single source for both local runs
+#   and the CI workflow (.github/workflows/ci.yml).
+# -----------------------------------------------------------------------------
+
+[project]
+name = "p2t-user-management"
+version = "0.1.0"
+description = "Containerized user-records REST API for the P2T Coding Challenge"
+readme = "README.md"
+authors = [{ name = "Jordan Swartz" }]
+# pinned to the 3.12 line (also in .python-version) so every run uses one interpreter
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.165.0",
+    "pydantic-settings>=2.16.3",
+    "uvicorn>=0.54.0",
+]
+
+[dependency-groups]
+dev = [
+    # HTTP client used by FastAPI's TestClient (Starlette now prefers httpx2 over httpx)
+    "httpx2>=2.16.2",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.uv]
+# application, not a library: install dependencies only, do not build `backend`
+package = false
+
+# --- Ruff: lint + format -----------------------------------------------------
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+# E/F: errors, I: import sorting, B: common bugs, UP: modern syntax,
+# S: security (bandit rules), SIM: simplifications
+select = ["E", "F", "I", "B", "UP", "S", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+# tests use bare asserts on purpose
+"tests/**" = ["S101"]
+
+# --- pytest ------------------------------------------------------------------
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# make `backend` importable from the repository root without packaging it
+pythonpath = ["."]
+# fail on unregistered markers so a typo cannot silently deselect tests
+addopts = ["--strict-markers"]
+markers = [
+    "integration: needs real external services such as PostgreSQL (added in later stages)",
+]
