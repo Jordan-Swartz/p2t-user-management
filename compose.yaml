@@ -1,0 +1,71 @@
+# -----------------------------------------------------------------------------
+# compose.yaml
+# -----------------------------------------------------------------------------
+#
+# Local stack: `docker compose up --build`
+#
+#   db   PostgreSQL 17; data in the named volume `pgdata`; port NOT published
+#        (reachable only by other services on the Compose network)
+#   api  this repo's image; waits for db to pass a TCP health probe, runs the
+#        migrations, then serves on http://127.0.0.1:8000 (host loopback only)
+#
+# Start-up order:
+#   1. db starts; its healthcheck runs pg_isready over TCP (-h 127.0.0.1),
+#      which succeeds only once the real server accepts network connections,
+#      not while the image's temporary socket-only init server is running
+#   2. api starts after db is healthy; its entrypoint applies migrations and
+#      exits non-zero on failure, so the API never serves a stale schema
+#   3. api healthcheck polls /healthz (process liveness only)
+#
+# Credentials: the defaults below are for this loopback-only development stack
+# with synthetic data. Override them with environment variables or an untracked
+# .env file (see .env.example). This pre-auth stage must not be exposed beyond
+# localhost.
+# -----------------------------------------------------------------------------
+
+name: p2t
+
+x-db-credentials: &db-credentials
+  POSTGRES_USER: ${POSTGRES_USER:-p2t}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-p2t-local-dev-only}
+  POSTGRES_DB: ${POSTGRES_DB:-p2t}
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      <<: *db-credentials
+    volumes:
+      # postgres:17 keeps its cluster here; the named volume survives
+      # container restarts and `docker compose down` (but not `down -v`)
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+  api:
+    build:
+      context: .
+      target: runtime
+    environment:
+      APP_NAME: ${APP_NAME:-P2T User Management API}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-p2t}:${POSTGRES_PASSWORD:-p2t-local-dev-only}@db:5432/${POSTGRES_DB:-p2t}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      # host loopback only; Uvicorn listens on 0.0.0.0 inside the container
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      # the slim image has no curl; use the venv's Python for a bounded probe
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+volumes:
+  pgdata:
