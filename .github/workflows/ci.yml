@@ -1,0 +1,74 @@
+# -----------------------------------------------------------------------------
+# .github/workflows/ci.yml
+# -----------------------------------------------------------------------------
+#
+# CI: runs the same lint, format and unit-test commands as the README, on every
+# pull request and every push to main, so a green check means the commands a
+# developer runs locally pass on a clean checkout.
+#
+# Job: checks
+#   1. check out the commit under test
+#   2. Python from .python-version + uv at a pinned version
+#      (GitHub-owned actions only; uv comes from PyPI, not a third-party action)
+#   3. install exactly what uv.lock pins (fails if the lockfile is stale)
+#   4. Ruff lint
+#   5. Ruff format check (no rewrites in CI)
+#   6. unit tests; integration tests need PostgreSQL and arrive in a later stage
+#
+# No secrets are used: GITHUB_TOKEN is read-only and the tests are hermetic.
+# -----------------------------------------------------------------------------
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# least privilege: the job only needs to read the repository
+permissions:
+  contents: read
+
+# a newer push to the same branch or PR cancels the run it replaces
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # keep in step with the uv version used locally
+  UV_VERSION: "0.11.32"
+
+jobs:
+  checks:
+    name: Lint, format and unit tests
+    runs-on: ubuntu-latest
+    # the job takes well under a minute; this stops a hung step from burning minutes
+    timeout-minutes: 10
+    steps:
+      # 1. the commit under test
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # 2. same interpreter and tool versions as local development
+      - uses: actions/setup-python@v7
+        with:
+          python-version-file: .python-version
+      - name: Install uv (pinned)
+        run: python -m pip install "uv==${UV_VERSION}"
+
+      # 3. locked install of runtime + dev dependencies
+      - name: Install dependencies
+        run: uv sync --locked
+
+      # 4.
+      - name: Ruff lint
+        run: uv run --locked ruff check .
+
+      # 5.
+      - name: Ruff format check
+        run: uv run --locked ruff format --check .
+
+      # 6.
+      - name: Unit tests
+        run: uv run --locked pytest -m 'not integration'
