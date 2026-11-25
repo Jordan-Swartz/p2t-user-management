@@ -2,9 +2,10 @@
 
 Containerized user-records REST API for the P2T Coding Challenge, built with
 FastAPI, PostgreSQL 17 and Python 3.12. This README covers the current stage
-only: the project foundation, CI, the PostgreSQL schema and migrations, and
-the Docker Compose stack. User endpoints, authentication and the browser UI are
-added in later stages.
+only: the PostgreSQL-backed Docker Compose stack, the first API slice (create
+and fetch a user), health/readiness checks, structured logging and CI. The
+remaining CRUD endpoints, authentication and the browser UI are added in later
+stages. This pre-authentication stage is for local use with synthetic data only.
 
 ## Prerequisites
 
@@ -40,6 +41,42 @@ pre-authentication stage is for local use with synthetic data only.
 ```bash
 uv sync --locked
 ```
+
+## API (current stage)
+
+| Request                | Success                                         | Errors |
+| ---------------------- | ----------------------------------------------- | ------ |
+| `POST /api/users`      | `201`, created record, `Location: /api/users/{id}` | `422` invalid body or malformed JSON |
+| `GET /api/users/{id}`  | `200`, record                                   | `404` missing, `422` invalid ID |
+| `GET /healthz`         | `200 {"status":"ok"}` while the process runs    | |
+| `GET /readyz`          | `200 {"status":"ok"}` when the database answers | `503 {"status":"unavailable"}` |
+
+Body rules: exactly `name`, `age` and `birth_state`; unknown fields (including
+`id`) are rejected. `name` is trimmed and must be 1 to 120 characters. `age` must
+be a JSON integer from 0 to 130 (not a string, boolean or float). `birth_state`
+is trimmed and upper-cased, and must be one of the 50 U.S. state abbreviations.
+Validation errors return `{"detail": [{"loc": [...], "msg": "...", "type": "..."}]}`
+without echoing submitted values; unexpected failures return
+`500 {"detail": "Internal server error"}`.
+
+```bash
+curl -i -X POST http://127.0.0.1:8000/api/users \
+  -H 'Content-Type: application/json' \
+  -d '{"name": "Avery Brooks", "age": 31, "birth_state": "az"}'
+# HTTP/1.1 201 Created, Location: /api/users/1
+# {"id":1,"name":"Avery Brooks","age":31,"birth_state":"AZ"}
+
+curl -i http://127.0.0.1:8000/api/users/1      # 200 and the record
+curl -i http://127.0.0.1:8000/api/users/999    # 404 {"detail":"User not found"}
+curl -i http://127.0.0.1:8000/readyz           # 200, or 503 while the database is down
+```
+
+Every response carries a server-generated `X-Request-ID` header. The API logs
+one JSON line per request to stdout (`docker compose logs api`) with that ID,
+the method, the route template (for example `/api/users/{user_id}`), the status
+and the duration. Logs never include request bodies, query strings, headers or
+SQL parameters; unexpected exceptions are logged as their type and code
+locations only. Interactive docs: `http://127.0.0.1:8000/docs`.
 
 ## Run the API locally
 
@@ -90,8 +127,14 @@ backend/
   settings.py      validated environment settings
   db.py            engine, request-scoped sessions, connectivity check
   models.py        SQLAlchemy model for the users table
+  schemas.py       request/response bodies and input validation
+  errors.py        domain errors and the JSON error contract
+  middleware.py    request IDs, per-request log line, safe 500
+  logging_config.py JSON stdout logging with sanitized exceptions
   us_states.py     the 50 accepted U.S. state abbreviations
-  routes/health.py GET /healthz liveness check
+  routes/health.py GET /healthz liveness, GET /readyz database readiness
+  routes/users.py  POST /api/users, GET /api/users/{id} (thin HTTP layer)
+  services/user_service.py user operations and transaction boundaries
 migrations/        Alembic environment and revisions (alembic.ini at the root)
 docker/            container entrypoint (migrate, then start Uvicorn)
 Dockerfile         locked dependency install + non-root runtime image

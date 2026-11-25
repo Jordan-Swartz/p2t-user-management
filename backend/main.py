@@ -5,7 +5,8 @@ backend/main.py
 Application entry point:
 Builds the FastAPI app and wires routers into it. Holds no business logic;
 endpoints live in backend/routes/, configuration in backend/settings.py,
-database plumbing in backend/db.py.
+database plumbing in backend/db.py, error mapping in backend/errors.py and
+request context/logging in backend/middleware.py.
 
 Run with:  uv run --locked uvicorn backend.main:app   (needs DATABASE_URL)
 
@@ -14,11 +15,15 @@ Flow:
         |
         v   1. load and validate Settings (invalid config stops startup here)
         |
-        v   2. build the database engine and session factory (no connection yet)
+        v   2. switch logging to structured JSON on stdout
         |
-        v   3. create the FastAPI app (title shown in /docs and /openapi.json)
+        v   3. build the database engine and session factory (no connection yet)
         |
-        v   4. include the route modules
+        v   4. create the FastAPI app (title shown in /docs and /openapi.json)
+        |
+        v   5. register error handlers and the request-context middleware
+        |
+        v   6. include the route modules
   ASGI app served by uvicorn
 
 Lifecycle:
@@ -35,7 +40,10 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from backend.db import create_db_engine, create_session_factory
-from backend.routes import health
+from backend.errors import register_error_handlers
+from backend.logging_config import configure_logging
+from backend.middleware import RequestContextMiddleware
+from backend.routes import health, users
 from backend.settings import Settings
 
 
@@ -50,7 +58,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if settings is None:
         settings = Settings()
 
-    # 2. database engine and per-request session factory (lazy: nothing connects yet)
+    # 2.
+    configure_logging()
+
+    # 3. database engine and per-request session factory (lazy: nothing connects yet)
     engine = create_db_engine(settings)
 
     @asynccontextmanager
@@ -59,13 +70,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
         engine.dispose()
 
-    # 3. create the app
+    # 4. create the app
     app = FastAPI(title=settings.app_name, lifespan=lifespan)
     app.state.engine = engine
     app.state.session_factory = create_session_factory(engine)
 
-    # 4. wire the routes
+    # 5. domain/validation errors -> JSON; the middleware turns anything
+    #    unexpected into a safe 500 and logs every request with its ID
+    register_error_handlers(app)
+    app.add_middleware(RequestContextMiddleware)
+
+    # 6. wire the routes
     app.include_router(health.router)
+    app.include_router(users.router)
 
     return app
 
