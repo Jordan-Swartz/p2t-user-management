@@ -17,6 +17,14 @@
 #      exits non-zero on failure, so the API never serves a stale schema
 #   3. api healthcheck polls /healthz (process liveness only)
 #
+# Test profile (isolated, disposable; never touches `db` or `pgdata`):
+#   docker compose -p p2t-test --profile test run --build --rm test
+#   docker compose -p p2t-test --profile test down -v
+#
+#   db-test  separate PostgreSQL 17 with its data on tmpfs (gone on stop)
+#   test     runs the integration suite from the Dockerfile `test` stage
+#            against db-test; the suite applies the migrations itself
+#
 # Credentials: the defaults below are for this loopback-only development stack
 # with synthetic data. Override them with environment variables or an untracked
 # .env file (see .env.example). This pre-auth stage must not be exposed beyond
@@ -66,6 +74,37 @@ services:
       timeout: 3s
       retries: 10
       start_period: 5s
+
+  # --- integration tests (profile: test) -----------------------------------
+
+  db-test:
+    image: postgres:17
+    profiles: [test]
+    environment:
+      POSTGRES_USER: p2t_test
+      POSTGRES_PASSWORD: p2t-test-only
+      # the suite refuses to run unless the database name ends in _test
+      POSTGRES_DB: p2t_test
+    # in-memory data directory: every run starts empty, nothing persists
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U p2t_test -d p2t_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+  test:
+    profiles: [test]
+    build:
+      context: .
+      target: test
+    environment:
+      DATABASE_URL: postgresql+psycopg://p2t_test:p2t-test-only@db-test:5432/p2t_test
+    depends_on:
+      db-test:
+        condition: service_healthy
 
 volumes:
   pgdata:

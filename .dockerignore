@@ -8,4 +8,6 @@
 !migrations/
 !backend/
 !docker/entrypoint.sh
+# only the `test` stage copies tests/; the runtime stage never does
+!tests/
 **/__pycache__

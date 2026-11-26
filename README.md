@@ -110,11 +110,28 @@ in the repository root. Invalid values stop the app at startup.
 
 ## Lint, format and test
 
+Lint, format and unit tests (no database or Docker needed):
+
 ```bash
 uv run --locked ruff check .
 uv run --locked ruff format --check .
 uv run --locked pytest -m 'not integration'
 ```
+
+Integration tests run the API through FastAPI's TestClient against a real,
+disposable PostgreSQL 17 (`db-test`, data in memory) in a separate Compose
+project, so they never touch the `db` service or the `pgdata` volume:
+
+```bash
+docker compose -p p2t-test --profile test run --build --rm test
+docker compose -p p2t-test --profile test down -v   # remove db-test afterwards
+```
+
+The suite applies the Alembic migrations itself, empties the `users` table
+before every test, and refuses to run unless `DATABASE_URL` names a database
+ending in `_test`. The command can be repeated; running `pytest` without
+`-m 'not integration'` outside that container fails the integration tests with
+that explanation.
 
 The same commands run in GitHub Actions on every pull request and every push to
 `main` (`.github/workflows/ci.yml`).
@@ -138,8 +155,9 @@ backend/
 migrations/        Alembic environment and revisions (alembic.ini at the root)
 docker/            container entrypoint (migrate, then start Uvicorn)
 Dockerfile         locked dependency install + non-root runtime image
-compose.yaml       db + api stack
+compose.yaml       db + api stack, plus db-test + test under the `test` profile
 tests/
   conftest.py      shared setup (placeholder DATABASE_URL for unit tests)
   unit/            fast tests with no external services
+  integration/     TestClient + real PostgreSQL (Compose `test` profile)
 ```

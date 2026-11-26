@@ -2,12 +2,16 @@
 # Dockerfile
 # -----------------------------------------------------------------------------
 #
-# Production image for the P2T user-records API.
+# Images for the P2T user-records API: the production runtime (default) and
+# the integration-test runner.
 #
 # Stages:
-#   deps     install the locked runtime dependencies into /app/.venv with uv
-#   runtime  slim Python image with only the venv, the app code and migrations;
-#            runs as an unprivileged user (default build target)
+#   deps       install the locked runtime dependencies into /app/.venv with uv
+#   test-deps  deps + the dev group (pytest, HTTP test client)
+#   test       integration-test runner used by the Compose `test` profile;
+#              never published, and nothing from it reaches `runtime`
+#   runtime    slim Python image with only the venv, the app code and
+#              migrations; runs as an unprivileged user (default build target)
 #
 # Container start (docker/entrypoint.sh):
 #   1. alembic upgrade head   (a failed migration exits non-zero: no API starts)
@@ -36,6 +40,26 @@ WORKDIR /app
 COPY pyproject.toml uv.lock .python-version ./
 # --locked fails the build if uv.lock is stale; --no-dev keeps test tools out
 RUN uv sync --locked --no-dev --no-cache
+
+# --- test-deps / test: integration-test runner -------------------------------
+FROM deps AS test-deps
+RUN uv sync --locked --no-cache
+
+FROM ${PYTHON_IMAGE} AS test
+ENV PATH="/app/.venv/bin:${PATH}" \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+RUN groupadd --system --gid 10001 app \
+    && useradd --system --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app
+WORKDIR /app
+COPY --from=test-deps /app/.venv /app/.venv
+COPY pyproject.toml alembic.ini ./
+COPY migrations ./migrations
+COPY backend ./backend
+COPY tests ./tests
+USER app
+# the cache plugin would try to write .pytest_cache into the read-only /app
+CMD ["pytest", "-m", "integration", "-p", "no:cacheprovider"]
 
 # --- runtime: what actually runs --------------------------------------------
 FROM ${PYTHON_IMAGE} AS runtime
