@@ -133,8 +133,18 @@ ending in `_test`. The command can be repeated; running `pytest` without
 `-m 'not integration'` outside that container fails the integration tests with
 that explanation.
 
-The same commands run in GitHub Actions on every pull request and every push to
-`main` (`.github/workflows/ci.yml`).
+HTTP smoke check against the production image (bounded; synthetic data only):
+
+```bash
+docker compose -p p2t-smoke up --build --detach --wait --wait-timeout 120
+scripts/smoke.sh
+docker compose -p p2t-smoke down -v
+```
+
+GitHub Actions (`.github/workflows/ci.yml`) runs these on every pull request and
+every push to `main`, in three jobs: lint, format and unit tests; the
+integration suite; and the image build with the HTTP smoke check. The Docker
+jobs always tear their Compose project down, even when a step fails.
 
 ## Project layout
 
@@ -156,6 +166,7 @@ migrations/        Alembic environment and revisions (alembic.ini at the root)
 docker/            container entrypoint (migrate, then start Uvicorn)
 Dockerfile         locked dependency install + non-root runtime image
 compose.yaml       db + api stack, plus db-test + test under the `test` profile
+scripts/smoke.sh   bounded real-HTTP smoke check (used by CI)
 tests/
   conftest.py      shared setup (placeholder DATABASE_URL for unit tests)
   unit/            fast tests with no external services
