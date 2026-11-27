@@ -106,6 +106,10 @@ jobs:
     timeout-minutes: 15
     env:
       COMPOSE_SMOKE: docker compose -p p2t-smoke
+      # public, valid-shaped Auth0 values so the production image starts; the
+      # smoke never holds a real token, it only checks that access is refused
+      AUTH0_DOMAIN: p2t-ci.invalid
+      AUTH0_AUDIENCE: https://p2t-user-management.ci/api
     steps:
       - uses: actions/checkout@v7
         with:
