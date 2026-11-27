@@ -29,10 +29,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.errors import UserNotFoundError
-from backend.main import create_app
 from backend.schemas import UserUpdate
 from backend.services import user_service
 from backend.settings import Settings
+from tests.support.tokens import admin_client
 
 pytestmark = pytest.mark.integration
 
@@ -338,7 +338,10 @@ def test_database_failure_returns_generic_500_with_correlated_safe_log(
 ) -> None:
     """Guards that a real DB error is a generic 500 with a sanitized, request-ID-matched log."""
     # build the app inside the test so its JSON handler writes to the captured stdout
-    with TestClient(create_app(settings)) as client, _users_table_offline(engine):
+    with (
+        admin_client(settings) as client,
+        _users_table_offline(engine),
+    ):
         capsys.readouterr()
 
         response = client.put(
@@ -416,7 +419,7 @@ def test_unreachable_database_returns_503_on_every_users_route(settings: Setting
         ("PUT", "/api/users/1", AVERY),
         ("DELETE", "/api/users/1", None),
     ]
-    with TestClient(create_app(_unreachable_settings(settings))) as client:
+    with admin_client(_unreachable_settings(settings)) as client:
         for method, path, body in requests:
             response = client.request(method, path, json=body)
             assert (method, path, response.status_code) == (method, path, 503)
@@ -431,7 +434,7 @@ def test_unreachable_database_log_is_sanitized_and_correlated(
 ) -> None:
     """Guards that the 503 log line names the driver failure but no values or credentials."""
     # build the app inside the test so its JSON handler writes to the captured stdout
-    with TestClient(create_app(_unreachable_settings(settings))) as client:
+    with admin_client(_unreachable_settings(settings)) as client:
         capsys.readouterr()
         response = client.put("/api/users/1", json={**AVERY, "name": LEAK_MARKER})
         output = capsys.readouterr().out

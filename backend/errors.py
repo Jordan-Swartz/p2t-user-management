@@ -41,8 +41,6 @@ from pydantic import BaseModel
 from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
-from backend.logging_config import describe_exception
-
 logger = logging.getLogger(__name__)
 
 # shared with backend/middleware.py's database 503, so both outages look alike
@@ -187,10 +185,12 @@ async def handle_permission_denied(_request: Request, exc: PermissionDeniedError
 
 
 async def handle_signing_keys_unavailable(
-    _request: Request, exc: SigningKeysUnavailableError
+    _request: Request, _exc: SigningKeysUnavailableError
 ) -> JSONResponse:
     """Return a generic 503 when the token cannot be checked; never authorize instead."""
-    logger.error("auth signing keys unavailable", extra={"fields": describe_exception(exc)})
+    # an expected outage, not a bug: no traceback; the failed fetch itself is
+    # logged once by JwksKeyResolver ("jwks fetch failed", exception type only)
+    logger.warning("auth signing keys unavailable")
     return JSONResponse(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         content={"detail": SERVICE_UNAVAILABLE_DETAIL},

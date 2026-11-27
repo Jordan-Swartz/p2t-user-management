@@ -15,16 +15,20 @@ Used by tests/unit/ (verifier, route RBAC) and tests/integration/ (protected
 CRUD against PostgreSQL, real-HTTP harness).
 """
 
+import functools
 import time
 import uuid
 from typing import Any
 
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi.testclient import TestClient
 from jwt.algorithms import RSAAlgorithm
 
 from backend.auth import DELETE_USERS, READ_USERS, WRITE_USERS
 from backend.errors import AuthenticationError
+from backend.main import create_app
+from backend.settings import Settings
 
 # synthetic tenant values; no request is ever sent to this domain in tests
 TEST_AUTH0_DOMAIN = "p2t-test.us.auth0.com"
@@ -110,3 +114,33 @@ def access_claims(
 def bearer(token: str) -> dict[str, str]:
     """helper: Authorization header for a token."""
     return {"Authorization": f"Bearer {token}"}
+
+
+# --- shared key and ready-made tokens ------------------------------------------------
+
+
+@functools.cache
+def shared_signing_key() -> TestSigningKey:
+    """helper: one test-tenant key per test process (RSA generation is slow)."""
+    return TestSigningKey(kid="test-tenant-key")
+
+
+def make_test_key_resolver() -> StaticKeyResolver:
+    """helper: resolver trusting only the shared test-tenant key, for create_app(key_resolver=)."""
+    return StaticKeyResolver(shared_signing_key())
+
+
+def admin_token() -> str:
+    """helper: fresh Administrator access token (read, write and delete)."""
+    return shared_signing_key().sign(access_claims(ADMIN_PERMISSIONS))
+
+
+def viewer_token() -> str:
+    """helper: fresh Viewer access token (read only)."""
+    return shared_signing_key().sign(access_claims(VIEWER_PERMISSIONS))
+
+
+def admin_client(settings: Settings) -> TestClient:
+    """helper: TestClient for a fresh app trusting the test key, sending an Administrator token."""
+    app = create_app(settings, key_resolver=make_test_key_resolver())
+    return TestClient(app, headers=bearer(admin_token()))

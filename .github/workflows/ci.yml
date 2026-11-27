@@ -10,7 +10,10 @@
 #   integration  real-PostgreSQL integration suite via the Compose `test`
 #                profile (isolated p2t-test project, tmpfs database)
 #   smoke        builds the production image, starts the default Compose
-#                stack and runs bounded real-HTTP checks (scripts/smoke.sh)
+#                stack and runs bounded real-HTTP checks (scripts/smoke.sh):
+#                health, readiness, docs, and 401/never-2xx on every protected
+#                route. Protected CRUD with signed test tokens runs over real
+#                HTTP in the integration job's test-only harness instead.
 #
 # Docker jobs always tear their Compose project down (`down -v`), even when a
 # step fails, and print container logs on failure for diagnosis.
@@ -124,7 +127,7 @@ jobs:
       - name: Check the API container is non-root
         run: test "$(${COMPOSE_SMOKE} exec -T api id -u)" = "10001"
 
-      # 3. bounded real-HTTP checks against http://127.0.0.1:8000
+      # 3. bounded real-HTTP checks against http://127.0.0.1:8000 (no token used)
       - name: HTTP smoke checks
         run: scripts/smoke.sh
 
