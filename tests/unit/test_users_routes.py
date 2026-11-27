@@ -240,9 +240,9 @@ def test_openapi_documents_every_users_route(client: TestClient) -> None:
     item = paths["/api/users/{user_id}"]
     assert set(collection) == {"get", "post"}
     assert set(item) == {"get", "put", "delete"}
-    assert set(collection["get"]["responses"]) == {"200", "422", "500"}
-    assert set(item["put"]["responses"]) == {"200", "404", "422", "500"}
-    assert set(item["delete"]["responses"]) == {"204", "404", "422", "500"}
+    assert set(collection["get"]["responses"]) == {"200", "422", "500", "503"}
+    assert set(item["put"]["responses"]) == {"200", "404", "422", "500", "503"}
+    assert set(item["delete"]["responses"]) == {"204", "404", "422", "500", "503"}
     [parameter] = collection["get"]["parameters"]
     assert (parameter["name"], parameter["in"], parameter["required"]) == (
         "birth_state",

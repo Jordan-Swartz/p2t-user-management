@@ -6,9 +6,10 @@ Application errors and the JSON error contract.
 
 The service raises the domain errors defined here; register_error_handlers()
 (called by create_app) maps them, and request validation failures, to safe
-JSON responses. Unexpected exceptions are handled one layer further out, by
-RequestContextMiddleware (backend/middleware.py), so they are logged once with
-the request ID and never reach Uvicorn's own traceback logging.
+JSON responses. Exceptions that escape a route are handled one layer further
+out, by RequestContextMiddleware (backend/middleware.py), so they are logged
+once with the request ID and never reach Uvicorn's own traceback logging; it
+uses is_database_unavailable() below to choose between 503 and 500.
 
 Contract:
   422  {"detail": [{"loc": ["body", "age"], "msg": "...", "type": "..."}]}
@@ -16,13 +17,50 @@ Contract:
        locations and messages only, never the submitted values
   404  {"detail": "User not found"}   (GET/PUT/DELETE of a missing ID,
        including a repeated DELETE)
-  500  {"detail": "Internal server error"}   (see backend/middleware.py)
+  503  {"detail": "Service temporarily unavailable"}
+       the database could not be reached or dropped the connection
+       (see is_database_unavailable); retrying later may succeed
+  500  {"detail": "Internal server error"}   any other unexpected failure,
+       including other database errors (see backend/middleware.py)
 """
 
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from sqlalchemy.exc import DBAPIError, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
+
+# --- Database availability -----------------------------------------------------
+
+# PostgreSQL SQLSTATEs that mean "the server is not available", not "this
+# statement is wrong": class 08 (connection exception) and the 57P0x
+# shutdown/start-up states. Other OperationalErrors, such as a statement
+# timeout (57014) or a deadlock (40P01), stay generic 500s.
+CONNECTION_EXCEPTION_CLASS = "08"
+SERVER_UNAVAILABLE_SQLSTATES = frozenset({"57P01", "57P02", "57P03"})
+
+
+def is_database_unavailable(exc: BaseException) -> bool:
+    """Return True only for failures that mean the database cannot be reached right now."""
+    # no pooled connection became free within POOL_TIMEOUT_SECONDS (backend/db.py)
+    if isinstance(exc, PoolTimeoutError):
+        return True
+    if not isinstance(exc, DBAPIError):
+        return False
+    # SQLAlchemy recognized a lost connection (server closed it, network reset)
+    if exc.connection_invalidated:
+        return True
+    if not isinstance(exc, OperationalError):
+        return False
+    sqlstate = getattr(exc.orig, "sqlstate", None)
+    # libpq-level failures (refused, unreachable host, connect timeout) carry
+    # no SQLSTATE at all: the server never answered
+    if sqlstate is None:
+        return True
+    return (
+        sqlstate.startswith(CONNECTION_EXCEPTION_CLASS) or sqlstate in SERVER_UNAVAILABLE_SQLSTATES
+    )
 
 
 class UserNotFoundError(Exception):
@@ -38,7 +76,7 @@ class UserNotFoundError(Exception):
 
 
 class ErrorResponse(BaseModel):
-    """Body of 404 and 500 responses."""
+    """Body of 404, 500 and 503 responses."""
 
     detail: str
 

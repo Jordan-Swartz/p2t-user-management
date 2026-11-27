@@ -15,7 +15,8 @@ Endpoints in this stage (pre-authentication, local development only):
   PUT    /api/users/{id}            200 + replaced record (same ID), or 404
   DELETE /api/users/{id}            204 + empty body, or 404 (also on repeat)
 
-Invalid bodies, IDs and filter values are 422 (see backend/errors.py).
+Invalid bodies, IDs and filter values are 422; an unreachable database is
+503 and any other unexpected failure 500 (see backend/errors.py).
 
 Endpoints are plain `def`: SQLAlchemy here is synchronous, so FastAPI runs
 them in its threadpool instead of blocking the event loop.
@@ -50,7 +51,11 @@ SessionDep = Annotated[Session, Depends(get_session)]
 # shared OpenAPI documentation for the error bodies these routes can return
 VALIDATION_ERROR = {status.HTTP_422_UNPROCESSABLE_CONTENT: {"model": ValidationErrorResponse}}
 NOT_FOUND = {status.HTTP_404_NOT_FOUND: {"model": ErrorResponse}}
-SERVER_ERROR = {status.HTTP_500_INTERNAL_SERVER_ERROR: {"model": ErrorResponse}}
+# every route touches the database, so each can also answer 503 when it is unreachable
+SERVER_ERROR = {
+    status.HTTP_500_INTERNAL_SERVER_ERROR: {"model": ErrorResponse},
+    status.HTTP_503_SERVICE_UNAVAILABLE: {"model": ErrorResponse},
+}
 
 
 @router.post(

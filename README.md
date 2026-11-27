@@ -64,7 +64,12 @@ the `birth_state` filter is normalized the same way (`?birth_state=%20az`
 matches `AZ`). IDs are positive integers up to 2147483647. Validation errors
 return `{"detail": [{"loc": [...], "msg": "...", "type": "..."}]}` without
 echoing submitted values; missing records return `404 {"detail":"User not found"}`;
-unexpected failures return `500 {"detail": "Internal server error"}`.
+if the database cannot be reached (connection refused or lost, server shutting
+down, no pooled connection free in time) any `/api/users` route returns
+`503 {"detail": "Service temporarily unavailable"}`, and a retry may succeed;
+any other unexpected failure returns `500 {"detail": "Internal server error"}`.
+Neither body reveals the cause; the log line with the same `X-Request-ID` has
+the exception types and code locations.
 
 Full lifecycle against `docker compose up --build` (IDs assume an empty database):
 
@@ -100,6 +105,8 @@ curl -i -X PUT $API/2 -H 'Content-Type: application/json' -d '{"name": "Jordan L
 curl -i -X POST $API -H 'Content-Type: application/json' -d '{"name": "Avery"'          # malformed JSON
 curl -i $API/0                      # invalid ID
 curl -i http://127.0.0.1:8000/readyz   # 200, or 503 while the database is down
+# while the database is down (docker compose stop db), $API also returns
+# 503 {"detail":"Service temporarily unavailable"}; /healthz stays 200
 ```
 
 Every response carries a server-generated `X-Request-ID` header. The API logs
@@ -191,8 +198,8 @@ backend/
   db.py            engine, request-scoped sessions, connectivity check
   models.py        SQLAlchemy model for the users table
   schemas.py       request/response bodies and input validation
-  errors.py        domain errors and the JSON error contract
-  middleware.py    request IDs, per-request log line, safe 500
+  errors.py        domain errors, the JSON error contract, database-outage detection
+  middleware.py    request IDs, per-request log line, safe 503/500
   logging_config.py JSON stdout logging with sanitized exceptions
   us_states.py     the 50 accepted U.S. state abbreviations
   routes/health.py GET /healthz liveness, GET /readyz database readiness
@@ -209,5 +216,5 @@ tests/
                    your shell's settings variables and .env from every test
   integration/     TestClient + real PostgreSQL (Compose `test` profile):
                    test_users_api.py (create/read, schema, migrations),
-                   test_users_crud.py (list/filter/PUT/DELETE, rollback, 500)
+                   test_users_crud.py (list/filter/PUT/DELETE, rollback, 500, 503)
 ```

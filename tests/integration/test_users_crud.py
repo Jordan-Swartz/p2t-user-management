@@ -12,6 +12,8 @@ FastAPI TestClient (POST/GET-by-ID basics live in test_users_api.py):
   - failed writes roll back and leave the session usable
   - a real database failure mid-request returns the generic 500, logs a
     sanitized, request-ID-correlated diagnostic, and later requests recover
+  - an unreachable database returns the generic 503 on every users route
+    (not 500), and connections the server dropped are replaced transparently
 """
 
 import json
@@ -22,6 +24,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -389,3 +392,79 @@ def test_crud_requests_return_their_connections_to_the_pool(client: TestClient) 
     client.delete(user_url)
 
     assert client.app.state.engine.pool.checkedout() == 0
+
+
+# --- database unavailable: 503 ---------------------------------------------------------
+
+# port 1 on the test database host: the host exists but nothing listens there,
+# so every connection attempt is refused immediately
+UNREACHABLE_PORT = 1
+
+
+def _unreachable_settings(settings: Settings) -> Settings:
+    """helper: the test settings, but pointing at a port where no database listens."""
+    url = make_url(settings.database_url.get_secret_value()).set(port=UNREACHABLE_PORT)
+    return Settings(_env_file=None, database_url=url.render_as_string(hide_password=False))
+
+
+def test_unreachable_database_returns_503_on_every_users_route(settings: Settings) -> None:
+    """Guards that a real connection failure is a generic 503 on every route; healthz stays up."""
+    requests = [
+        ("POST", "/api/users", AVERY),
+        ("GET", "/api/users", None),
+        ("GET", "/api/users/1", None),
+        ("PUT", "/api/users/1", AVERY),
+        ("DELETE", "/api/users/1", None),
+    ]
+    with TestClient(create_app(_unreachable_settings(settings))) as client:
+        for method, path, body in requests:
+            response = client.request(method, path, json=body)
+            assert (method, path, response.status_code) == (method, path, 503)
+            assert response.json() == {"detail": "Service temporarily unavailable"}
+        assert client.get("/readyz").status_code == 503
+        assert client.get("/healthz").status_code == 200
+        assert client.app.state.engine.pool.checkedout() == 0
+
+
+def test_unreachable_database_log_is_sanitized_and_correlated(
+    capsys: pytest.CaptureFixture[str], settings: Settings
+) -> None:
+    """Guards that the 503 log line names the driver failure but no values or credentials."""
+    # build the app inside the test so its JSON handler writes to the captured stdout
+    with TestClient(create_app(_unreachable_settings(settings))) as client:
+        capsys.readouterr()
+        response = client.put("/api/users/1", json={**AVERY, "name": LEAK_MARKER})
+        output = capsys.readouterr().out
+
+    assert response.status_code == 503
+    lines = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
+    lines = [line for line in lines if line["logger"].startswith("backend.")]
+    [error] = [line for line in lines if line["message"] == "database unavailable"]
+    [request_line] = [line for line in lines if line["message"] == "request completed"]
+    assert error["request_id"] == response.headers["X-Request-ID"] == request_line["request_id"]
+    assert error["exception_type"] == "sqlalchemy.exc.OperationalError"
+    assert "psycopg.OperationalError" in error["exception_causes"]
+    assert any(frame.startswith("backend/services/user_service.py") for frame in error["frames"])
+    assert request_line["status"] == 503
+    app_output = json.dumps(lines)
+    assert LEAK_MARKER not in app_output
+    assert "p2t-test-only" not in app_output
+    assert "unhandled exception" not in app_output
+
+
+def test_connections_dropped_by_the_server_are_replaced(client: TestClient, engine: Engine) -> None:
+    """Guards that a server-side disconnect between requests is neither a 500 nor a 503."""
+    created = _create(client, AVERY)
+    # end every other session on the test database, as a database restart would
+    with engine.connect() as connection:
+        connection.execute(
+            text(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                "WHERE datname = current_database() AND pid <> pg_backend_pid()"
+            )
+        )
+
+    response = client.get(f"/api/users/{created['id']}")
+
+    assert response.status_code == 200
+    assert response.json() == created

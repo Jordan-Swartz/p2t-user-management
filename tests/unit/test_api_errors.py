@@ -204,7 +204,7 @@ def test_openapi_documents_user_routes_and_error_bodies(client: TestClient) -> N
 
     post = spec["paths"]["/api/users"]["post"]
     get = spec["paths"]["/api/users/{user_id}"]["get"]
-    assert set(post["responses"]) == {"201", "422", "500"}
-    assert set(get["responses"]) == {"200", "404", "422", "500"}
+    assert set(post["responses"]) == {"201", "422", "500", "503"}
+    assert set(get["responses"]) == {"200", "404", "422", "500", "503"}
     issue = spec["components"]["schemas"]["ValidationIssue"]
     assert set(issue["properties"]) == {"loc", "msg", "type"}
