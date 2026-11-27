@@ -231,3 +231,49 @@ test("results and toolbar stay on the newest filter during a slow request", asyn
   await expect(page.getByRole("rowheader")).toHaveText("Taylor Brooks");
   expect((await filter.boundingBox()).y).toBe(initialY);
 });
+
+test("birth-state menus fit their fields and scroll through all states", async ({
+  page,
+}) => {
+  for (const viewport of [
+    { width: 1280, height: 720 },
+    { width: 360, height: 640 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await openDirectory(page);
+    const filter = page.getByLabel("Filter by birth state");
+    const modal = page.getByRole("dialog");
+    for (const mode of ["filter", "Add user", "Edit Avery Morgan"]) {
+      if (mode !== "filter")
+        await page.getByRole("button", { name: mode, exact: true }).click();
+      const field =
+        mode === "filter" ? filter : modal.getByLabel("Birth state");
+      await field.click();
+      await expect(field).toHaveJSProperty("length", 51);
+      const bounds = await field.evaluate((select) => {
+        const picker = getComputedStyle(select, "::picker(select)");
+        return {
+          open: select.matches(":open"),
+          fieldWidth: select.getBoundingClientRect().width,
+          menuWidth: parseFloat(picker.width),
+          menuHeight: parseFloat(picker.height),
+          optionHeight: select.options[1].getBoundingClientRect().height,
+        };
+      });
+      expect(bounds.open).toBe(true);
+      expect(Math.abs(bounds.menuWidth - bounds.fieldWidth)).toBeLessThan(2);
+      expect(bounds.menuHeight).toBeGreaterThan(bounds.optionHeight * 2);
+      expect(bounds.menuHeight).toBeLessThanOrEqual(
+        Math.min(290, viewport.height * 0.4) + 1,
+      );
+      if (mode === "Add user") {
+        await field.getByRole("option", { name: "Wyoming" }).click();
+        await expect(field).toHaveValue("WY");
+      } else {
+        await page.keyboard.press("Escape");
+      }
+      if (mode !== "filter")
+        await modal.getByRole("button", { name: "Cancel" }).click();
+    }
+  }
+});

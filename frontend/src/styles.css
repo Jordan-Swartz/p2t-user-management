@@ -232,6 +232,38 @@ option {
   background: var(--navy);
   color: white;
 }
+/* Keep the long state list anchored to its field, including inside a modal. */
+@supports (appearance: base-select) and selector(select::picker(select)) {
+  select,
+  select::picker(select) {
+    appearance: base-select;
+  }
+  select::picker-icon {
+    display: none; /* The field already draws a chevron. */
+  }
+  select::picker(select) {
+    box-sizing: border-box;
+    inline-size: anchor-size(width);
+    max-block-size: min(17rem, 40dvh, 290px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0.2rem;
+    border: 1px solid var(--edge);
+    border-radius: 0.65rem;
+    background: var(--navy);
+    color: inherit;
+    font: inherit;
+    box-shadow: 0 6px 18px rgb(0 0 0 / 24%);
+  }
+  select option {
+    padding: 0.28em 0.55em;
+    border-radius: 0.35rem;
+    font: inherit;
+  }
+  select option:is(:checked, :hover, :focus-visible) {
+    background: #294866;
+  }
+}
 .table-wrap,
 .panel {
   overflow: hidden;
