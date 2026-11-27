@@ -12,8 +12,10 @@ the request ID and never reach Uvicorn's own traceback logging.
 
 Contract:
   422  {"detail": [{"loc": ["body", "age"], "msg": "...", "type": "..."}]}
-       invalid body, path ID or malformed JSON; no submitted values
-  404  {"detail": "User not found"}
+       invalid body, path ID, birth_state filter or malformed JSON;
+       locations and messages only, never the submitted values
+  404  {"detail": "User not found"}   (GET/PUT/DELETE of a missing ID,
+       including a repeated DELETE)
   500  {"detail": "Internal server error"}   (see backend/middleware.py)
 """
 

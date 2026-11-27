@@ -8,8 +8,14 @@ HTTP layer for /api/users. Thin by design: FastAPI validates the path and body
 (backend/errors.py, backend/middleware.py).
 
 Endpoints in this stage (pre-authentication, local development only):
-  POST /api/users        201 + Location header + created record
-  GET  /api/users/{id}   200 + record, or 404
+  POST   /api/users                 201 + Location header + created record
+  GET    /api/users                 200 + array ordered by ID ([] when empty)
+  GET    /api/users?birth_state=AZ  200 + only users born in that state
+  GET    /api/users/{id}            200 + record, or 404
+  PUT    /api/users/{id}            200 + replaced record (same ID), or 404
+  DELETE /api/users/{id}            204 + empty body, or 404 (also on repeat)
+
+Invalid bodies, IDs and filter values are 422 (see backend/errors.py).
 
 Endpoints are plain `def`: SQLAlchemy here is synchronous, so FastAPI runs
 them in its threadpool instead of blocking the event loop.
@@ -17,12 +23,12 @@ them in its threadpool instead of blocking the event loop.
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Response, status
+from fastapi import APIRouter, Depends, Path, Query, Response, status
 from sqlalchemy.orm import Session
 
 from backend.db import get_session
 from backend.errors import ErrorResponse, ValidationErrorResponse
-from backend.schemas import UserCreate, UserRead
+from backend.schemas import StateCode, UserCreate, UserRead, UserUpdate
 from backend.services import user_service
 
 router = APIRouter(prefix="/api/users", tags=["users"])
@@ -34,6 +40,10 @@ MAX_USER_ID = 2_147_483_647
 UserId = Annotated[
     int,
     Path(gt=0, le=MAX_USER_ID, description="Positive integer user ID", examples=[1]),
+]
+BirthStateFilter = Annotated[
+    StateCode | None,
+    Query(description="Only users born in this state (trimmed, case-insensitive)"),
 ]
 SessionDep = Annotated[Session, Depends(get_session)]
 
@@ -64,3 +74,36 @@ def create_user(payload: UserCreate, session: SessionDep, response: Response) ->
 def get_user(user_id: UserId, session: SessionDep) -> UserRead:
     """Return one user record, or 404 if the ID does not exist."""
     return UserRead.model_validate(user_service.get_user(session, user_id))
+
+
+@router.get(
+    "",
+    summary="Retrieve all users, optionally filtered by birth state",
+    responses={**VALIDATION_ERROR, **SERVER_ERROR},
+)
+def list_users(session: SessionDep, birth_state: BirthStateFilter = None) -> list[UserRead]:
+    """Return users ordered by ID; birth_state narrows the list, no match gives []."""
+    users = user_service.list_users(session, birth_state)
+    return [UserRead.model_validate(user) for user in users]
+
+
+@router.put(
+    "/{user_id}",
+    summary="Replace a user",
+    responses={**NOT_FOUND, **VALIDATION_ERROR, **SERVER_ERROR},
+)
+def replace_user(user_id: UserId, payload: UserUpdate, session: SessionDep) -> UserRead:
+    """Replace every writable field of an existing user; the ID stays the same."""
+    return UserRead.model_validate(user_service.replace_user(session, user_id, payload))
+
+
+@router.delete(
+    "/{user_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete a user",
+    responses={**NOT_FOUND, **VALIDATION_ERROR, **SERVER_ERROR},
+)
+def delete_user(user_id: UserId, session: SessionDep) -> Response:
+    """Delete a user and return 204 with an empty body, or 404 if it does not exist."""
+    user_service.delete_user(session, user_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -5,15 +5,19 @@ backend/schemas.py
 Request and response bodies for /api/users (Pydantic v2).
 
 Routes (backend/routes/users.py) use these to validate input and shape output;
-the service receives an already-validated UserCreate.
+the service receives an already-validated UserCreate or UserUpdate.
 
-Input contract (UserCreate):
+Input contract (UserCreate for POST, UserUpdate for PUT; identical rules,
+because PUT is a full replacement):
   - exactly name, age, birth_state; unknown keys (including "id") are rejected
   - name:        trimmed, then 1-120 characters
   - age:         a JSON integer 0-130; strings, booleans and floats are rejected
                  (strict mode), so "31", true and 31.0 all fail
   - birth_state: trimmed and upper-cased, then must be one of the 50 U.S.
                  state abbreviations ("az " -> "AZ")
+
+The `birth_state` list filter (GET /api/users?birth_state=az) reuses
+StateCode, so it is normalized and validated exactly like the body field.
 
 Validation messages never include the submitted value; see backend/errors.py
 for how they are turned into the 422 response.
@@ -65,6 +69,10 @@ class UserCreate(BaseModel):
     name: UserName
     age: UserAge
     birth_state: StateCode
+
+
+class UserUpdate(UserCreate):
+    """Body of PUT /api/users/{id}: a full replacement, so every field is required."""
 
 
 class UserRead(BaseModel):
