@@ -3,9 +3,9 @@
 Containerized user-records REST API for the P2T Coding Challenge, built with
 FastAPI, PostgreSQL 17 and Python 3.12. This README covers the current stage
 only: the PostgreSQL-backed Docker Compose stack, the complete user CRUD API
-with birth-state filtering, health/readiness checks, structured logging and
-CI. Authentication and the browser UI are added in later stages. This
-pre-authentication stage is for local use with synthetic data only.
+with birth-state filtering, Auth0 access tokens with role-based permissions,
+health/readiness checks, structured logging and CI. The browser UI is added
+in a later stage. Use synthetic data only.
 
 ## Prerequisites
 
@@ -16,7 +16,12 @@ pre-authentication stage is for local use with synthetic data only.
 
 ## Run with Docker Compose
 
+The API needs two public Auth0 values (not secrets): the tenant domain and the
+API identifier (audience). Without them the API container refuses to start.
+Put them in an untracked `.env` (copy `.env.example`) or export them:
+
 ```bash
+cp .env.example .env        # then set AUTH0_DOMAIN and AUTH0_AUDIENCE
 docker compose up --build
 ```
 
@@ -33,8 +38,7 @@ docker compose down -v     # stop and delete the volume (all records)
 ```
 
 The Compose file has development-only default database credentials. To
-change them, copy `.env.example` to `.env` (untracked) and edit it. This
-pre-authentication stage is for local use with synthetic data only.
+change them, edit the same `.env`. The API is published on `127.0.0.1` only.
 
 ## Install
 
@@ -44,16 +48,37 @@ uv sync --locked
 
 ## API (current stage)
 
-| Request                          | Success                                            | Errors |
-| -------------------------------- | -------------------------------------------------- | ------ |
-| `POST /api/users`                | `201`, created record, `Location: /api/users/{id}` | `422` invalid body or malformed JSON |
-| `GET /api/users`                 | `200`, array of records ordered by ID (`[]` if none) | |
-| `GET /api/users?birth_state=AZ`  | `200`, only records born in that state (`[]` if none) | `422` invalid state |
-| `GET /api/users/{id}`            | `200`, record                                      | `404` missing, `422` invalid ID |
-| `PUT /api/users/{id}`            | `200`, replaced record with the same ID            | `404` missing, `422` invalid ID or body |
-| `DELETE /api/users/{id}`         | `204`, empty body                                  | `404` missing or already deleted, `422` invalid ID |
-| `GET /healthz`                   | `200 {"status":"ok"}` while the process runs       | |
-| `GET /readyz`                    | `200 {"status":"ok"}` when the database answers    | `503 {"status":"unavailable"}` |
+Every `/api/users` request needs `Authorization: Bearer <Auth0 access token>`
+with the permission shown. The Auth0 **Viewer** role grants `read:users`; the
+**Administrator** role grants all three.
+
+| Request                          | Permission     | Success                                            | Errors |
+| -------------------------------- | -------------- | -------------------------------------------------- | ------ |
+| `POST /api/users`                | `write:users`  | `201`, created record, `Location: /api/users/{id}` | `422` invalid body or malformed JSON |
+| `GET /api/users`                 | `read:users`   | `200`, array of records ordered by ID (`[]` if none) | |
+| `GET /api/users?birth_state=AZ`  | `read:users`   | `200`, only records born in that state (`[]` if none) | `422` invalid state |
+| `GET /api/users/{id}`            | `read:users`   | `200`, record                                      | `404` missing, `422` invalid ID |
+| `PUT /api/users/{id}`            | `write:users`  | `200`, replaced record with the same ID            | `404` missing, `422` invalid ID or body |
+| `DELETE /api/users/{id}`         | `delete:users` | `204`, empty body                                  | `404` missing or already deleted, `422` invalid ID |
+| `GET /healthz`                   | public         | `200 {"status":"ok"}` while the process runs       | |
+| `GET /readyz`                    | public         | `200 {"status":"ok"}` when the database answers    | `503 {"status":"unavailable"}` |
+
+Access errors on every `/api/users` route:
+
+| Status | Body | When |
+| ------ | ---- | ---- |
+| `401` | `{"detail":"Not authenticated"}` | no `Authorization: Bearer` header |
+| `401` | `{"detail":"Invalid access token"}` | bad signature, not RS256, wrong issuer or audience (including ID tokens), expired, missing claims, unknown signing key |
+| `403` | `{"detail":"Insufficient permissions"}` | valid token without the route's permission (for example a Viewer on POST, PUT or DELETE) |
+| `503` | `{"detail":"Service temporarily unavailable"}` | Auth0's signing keys cannot be fetched and no usable cached key exists; the request is never authorized |
+
+401 and 403 responses carry a `WWW-Authenticate: Bearer` header. Tokens are
+verified against `https://<AUTH0_DOMAIN>/.well-known/jwks.json` (keys cached
+for 10 minutes; an unknown key ID triggers at most one refetch per 30 seconds;
+during an Auth0 outage cached keys keep working for up to an hour). Logging
+out of Auth0 does not revoke an access token that was already issued; it stays
+valid until it expires. `/docs`, `/openapi.json`, `/healthz` and `/readyz`
+need no token. There is no switch that turns authentication off.
 
 Body rules (POST and PUT): exactly `name`, `age` and `birth_state`, all
 required, because PUT is a full replacement; unknown fields (including `id`)
@@ -71,40 +96,65 @@ any other unexpected failure returns `500 {"detail": "Internal server error"}`.
 Neither body reveals the cause; the log line with the same `X-Request-ID` has
 the exception types and code locations.
 
-Full lifecycle against `docker compose up --build` (IDs assume an empty database):
+### Getting an access token
+
+Postman (recommended for reviewers): import
+`postman/user-management.postman_collection.json`, set the collection variables
+`auth0Domain`, `auth0Audience` and `auth0PostmanClientId`, open the collection's
+**Authorization** tab (OAuth 2.0, Authorization Code with PKCE, S256,
+*Authorize using browser*, audience sent with the authorization request), click
+**Get New Access Token**, sign in with the account you were given, then
+**Use Token**. Every request inherits it; **Create user** saves the new ID for
+the requests after it. When the token expires the API answers 401: get a new
+one. Do not export or share the collection with a token in it.
+
+cURL: keep a privately obtained access token in an environment variable, and
+never echo it or paste it into notes or logs:
+
+```bash
+read -rs ACCESS_TOKEN && export ACCESS_TOKEN    # paste the token; it is not shown
+curl -i -H "Authorization: Bearer $ACCESS_TOKEN" http://127.0.0.1:8000/api/users
+AUTH=(-H "Authorization: Bearer $ACCESS_TOKEN")  # shorthand used below
+```
+
+Full lifecycle with an Administrator token against `docker compose up --build`
+(IDs assume an empty database):
 
 ```bash
 API=http://127.0.0.1:8000/api/users
+curl -i $API                        # 401 {"detail":"Not authenticated"} (no token)
 
-curl -i -X POST $API -H 'Content-Type: application/json' \
+curl -i "${AUTH[@]}" -X POST $API -H 'Content-Type: application/json' \
   -d '{"name": "Avery Brooks", "age": 31, "birth_state": "az"}'
 # 201 Created, Location: /api/users/1
 # {"id":1,"name":"Avery Brooks","age":31,"birth_state":"AZ"}
 
-curl -i -X POST $API -H 'Content-Type: application/json' \
+curl -i "${AUTH[@]}" -X POST $API -H 'Content-Type: application/json' \
   -d '{"name": "Jordan Lee", "age": 45, "birth_state": "TX"}'
 # 201 Created, Location: /api/users/2
 
-curl -i $API                        # 200 [{"id":1,...,"birth_state":"AZ"},{"id":2,...,"birth_state":"TX"}]
-curl -i "$API?birth_state=tx"       # 200 [{"id":2,"name":"Jordan Lee","age":45,"birth_state":"TX"}]
-curl -i "$API?birth_state=WY"       # 200 []
-curl -i "$API?birth_state=ZZ"       # 422, loc ["query","birth_state"]
-curl -i $API/1                      # 200 {"id":1,"name":"Avery Brooks","age":31,"birth_state":"AZ"}
+curl -i "${AUTH[@]}" $API                        # 200 [{"id":1,...,"birth_state":"AZ"},{"id":2,...,"birth_state":"TX"}]
+curl -i "${AUTH[@]}" "$API?birth_state=tx"       # 200 [{"id":2,"name":"Jordan Lee","age":45,"birth_state":"TX"}]
+curl -i "${AUTH[@]}" "$API?birth_state=WY"       # 200 []
+curl -i "${AUTH[@]}" "$API?birth_state=ZZ"       # 422, loc ["query","birth_state"]
+curl -i "${AUTH[@]}" $API/1                      # 200 {"id":1,"name":"Avery Brooks","age":31,"birth_state":"AZ"}
 
-curl -i -X PUT $API/1 -H 'Content-Type: application/json' \
+curl -i "${AUTH[@]}" -X PUT $API/1 -H 'Content-Type: application/json' \
   -d '{"name": "Avery Lee", "age": 32, "birth_state": "CO"}'
 # 200 {"id":1,"name":"Avery Lee","age":32,"birth_state":"CO"}
 
-curl -i -X DELETE $API/1            # 204 No Content, empty body
-curl -i $API/1                      # 404 {"detail":"User not found"}
-curl -i -X DELETE $API/1            # 404 (repeated delete)
+curl -i "${AUTH[@]}" -X DELETE $API/1            # 204 No Content, empty body
+curl -i "${AUTH[@]}" $API/1                      # 404 {"detail":"User not found"}
+curl -i "${AUTH[@]}" -X DELETE $API/1            # 404 (repeated delete)
 
 # invalid input: 422 with field locations only
-curl -i -X POST $API -H 'Content-Type: application/json' -d '{"name": "x", "age": "31", "birth_state": "ZZ"}'
-curl -i -X PUT $API/2 -H 'Content-Type: application/json' -d '{"name": "Jordan Lee"}'   # partial body
-curl -i -X POST $API -H 'Content-Type: application/json' -d '{"name": "Avery"'          # malformed JSON
-curl -i $API/0                      # invalid ID
+curl -i "${AUTH[@]}" -X POST $API -H 'Content-Type: application/json' -d '{"name": "x", "age": "31", "birth_state": "ZZ"}'
+curl -i "${AUTH[@]}" -X PUT $API/2 -H 'Content-Type: application/json' -d '{"name": "Jordan Lee"}'   # partial body
+curl -i "${AUTH[@]}" -X POST $API -H 'Content-Type: application/json' -d '{"name": "Avery"'          # malformed JSON
+curl -i "${AUTH[@]}" $API/0                      # invalid ID
 curl -i http://127.0.0.1:8000/readyz   # 200, or 503 while the database is down
+# with a Viewer token, reads work and writes are refused:
+#   POST/PUT/DELETE -> 403 {"detail":"Insufficient permissions"}
 # while the database is down (docker compose stop db), $API also returns
 # 503 {"detail":"Service temporarily unavailable"}; /healthz stays 200
 ```
@@ -118,11 +168,12 @@ locations only. Interactive docs: `http://127.0.0.1:8000/docs`.
 
 ## Run the API locally
 
-The API needs a PostgreSQL 17 database. Point `DATABASE_URL` at it, apply the
-migrations, then start Uvicorn:
+The API needs a PostgreSQL 17 database and the Auth0 values. Point
+`DATABASE_URL` at the database, apply the migrations, then start Uvicorn:
 
 ```bash
 export DATABASE_URL='postgresql+psycopg://USER:PASSWORD@127.0.0.1:5432/DBNAME'
+export AUTH0_DOMAIN='your-tenant.us.auth0.com' AUTH0_AUDIENCE='https://your-api-identifier'
 uv run --locked alembic upgrade head
 uv run --locked uvicorn --factory backend.main:create_app
 ```
@@ -145,11 +196,16 @@ in the repository root. Invalid values stop the app at startup.
 | -------------- | ------------------------- | ------------------------------ |
 | `APP_NAME`     | `P2T User Management API` | API title in the OpenAPI docs (1 to 100 characters) |
 | `DATABASE_URL` | none (required)           | SQLAlchemy URL, must use `postgresql+psycopg://` and name a database |
+| `AUTH0_DOMAIN` | none (required)           | Auth0 tenant (or custom domain) host name only, e.g. `your-tenant.us.auth0.com`; the issuer `https://<domain>/` and JWKS URL are derived from it |
+| `AUTH0_AUDIENCE` | none (required)         | Identifier of the Auth0 API the tokens must be issued for |
+
+Migrations (`alembic upgrade head`) read the same settings, so they need the
+Auth0 values too.
 
 ## Lint, format and test
 
-Lint, format and unit tests (no database or Docker needed). Unit tests ignore
-your shell's `DATABASE_URL`/`APP_NAME` and any `.env` file, so they give the
+Lint, format and unit tests (no database, Docker or Auth0 needed). Unit tests
+ignore your shell's settings variables and any `.env` file, so they give the
 same result on every machine:
 
 ```bash
@@ -158,28 +214,36 @@ uv run --locked ruff format --check .
 uv run --locked pytest -m 'not integration'
 ```
 
-Integration tests run the API through FastAPI's TestClient against a real,
-disposable PostgreSQL 17 (`db-test`, data in memory) in a separate Compose
-project, so they never touch the `db` service or the `pgdata` volume:
+Integration tests run the API through FastAPI's TestClient, and through a
+real Uvicorn server on a loopback port, against a real, disposable
+PostgreSQL 17 (`db-test`, data in memory) in a separate Compose project, so
+they never touch the `db` service or the `pgdata` volume:
 
 ```bash
 docker compose -p p2t-test --profile test run --build --rm test
 docker compose -p p2t-test --profile test down -v   # remove db-test afterwards
 ```
 
-The suite applies the Alembic migrations itself, empties the `users` table
+Auth tests (unit and integration) sign their own RS256 tokens with RSA keys
+generated in memory for the run (`tests/support/tokens.py`) and hand the
+public keys to the real verifier through `create_app(key_resolver=...)`. They
+never contact Auth0, need no credentials, and none of this code is in the
+runtime image (it does not copy `tests/`). The suite applies the Alembic migrations itself, empties the `users` table
 before every test, and refuses to run unless `DATABASE_URL` names a database
 ending in `_test`. The command can be repeated; running `pytest` without
 `-m 'not integration'` outside that container fails the integration tests with
 that explanation.
 
-HTTP smoke check against the production image: health and readiness, then
-the full create, list, filter, replace and delete lifecycle with its 404 and
-422 cases. It is bounded (per-request and readiness time limits), sends only
-synthetic data and deletes the records it created, even when a step fails:
+HTTP smoke check against the production image: health and readiness, docs,
+and that every protected operation refuses requests without a valid token
+(401, or 503 if the tenant is unreachable; never 2xx). The production image
+trusts only the configured tenant's keys, so the protected CRUD lifecycle runs
+in the integration suite's test-only harness instead. The smoke is bounded
+(per-request and readiness time limits) and creates no records:
 
 ```bash
-docker compose -p p2t-smoke up --build --detach --wait --wait-timeout 120
+AUTH0_DOMAIN=p2t-ci.invalid AUTH0_AUDIENCE=https://p2t-user-management.ci/api \
+  docker compose -p p2t-smoke up --build --detach --wait --wait-timeout 120
 scripts/smoke.sh
 docker compose -p p2t-smoke down -v
 ```
@@ -194,7 +258,8 @@ jobs always tear their Compose project down, even when a step fails.
 ```text
 backend/
   main.py          app factory and router wiring (uvicorn entry point)
-  settings.py      validated environment settings
+  settings.py      validated environment settings (database, Auth0 domain/audience)
+  auth.py          Auth0 access-token verification, JWKS key cache, permission dependencies
   db.py            engine, request-scoped sessions, connectivity check
   models.py        SQLAlchemy model for the users table
   schemas.py       request/response bodies and input validation
@@ -209,12 +274,15 @@ migrations/        Alembic environment and revisions (alembic.ini at the root)
 docker/            container entrypoint (migrate, then start Uvicorn)
 Dockerfile         locked dependency install + non-root runtime image
 compose.yaml       db + api stack, plus db-test + test under the `test` profile
-scripts/smoke.sh   bounded real-HTTP smoke check (used by CI)
+scripts/smoke.sh   bounded real-HTTP smoke check of the production image (used by CI)
+postman/           Postman collection with OAuth 2.0 (PKCE) collection auth
 tests/
   conftest.py      shared notes on how each suite gets its configuration
   unit/            fast tests with no external services; unit/conftest.py hides
                    your shell's settings variables and .env from every test
   integration/     TestClient + real PostgreSQL (Compose `test` profile):
                    test_users_api.py (create/read, schema, migrations),
-                   test_users_crud.py (list/filter/PUT/DELETE, rollback, 500, 503)
+                   test_users_crud.py (list/filter/PUT/DELETE, rollback, 500, 503),
+                   test_users_auth.py (roles on real data, real-HTTP harness)
+  support/tokens.py  test-only in-memory signing keys and token helpers
 ```
