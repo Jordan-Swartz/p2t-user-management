@@ -21,8 +21,14 @@ authors = [{ name = "Jordan Swartz" }]
 # pinned to the 3.12 line (also in .python-version) so every run uses one interpreter
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    # schema migrations, run before the API starts
+    "alembic>=1.20.1",
     "fastapi>=0.165.0",
+    # PostgreSQL driver; the binary wheel bundles libpq, so no system packages are needed
+    "psycopg[binary]>=3.3.9",
     "pydantic-settings>=2.16.3",
+    # ORM and connection pool (sync API: endpoints run in FastAPI's threadpool)
+    "sqlalchemy>=2.1.9",
     "uvicorn>=0.54.0",
 ]
 
@@ -62,5 +68,5 @@ pythonpath = ["."]
 # fail on unregistered markers so a typo cannot silently deselect tests
 addopts = ["--strict-markers"]
 markers = [
-    "integration: needs real external services such as PostgreSQL (added in later stages)",
+    "integration: needs a real, disposable PostgreSQL database (see README)",
 ]

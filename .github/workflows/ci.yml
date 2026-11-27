@@ -2,20 +2,21 @@
 # .github/workflows/ci.yml
 # -----------------------------------------------------------------------------
 #
-# CI: runs the same lint, format and unit-test commands as the README, on every
-# pull request and every push to main, so a green check means the commands a
-# developer runs locally pass on a clean checkout.
+# CI: runs the same commands as the README, on every pull request and every
+# push to main, so a green check means they pass on a clean checkout.
 #
-# Job: checks
-#   1. check out the commit under test
-#   2. Python from .python-version + uv at a pinned version
-#      (GitHub-owned actions only; uv comes from PyPI, not a third-party action)
-#   3. install exactly what uv.lock pins (fails if the lockfile is stale)
-#   4. Ruff lint
-#   5. Ruff format check (no rewrites in CI)
-#   6. unit tests; integration tests need PostgreSQL and arrive in a later stage
+# Jobs (independent, run in parallel):
+#   checks       Ruff lint + format check, unit tests (no services)
+#   integration  real-PostgreSQL integration suite via the Compose `test`
+#                profile (isolated p2t-test project, tmpfs database)
+#   smoke        builds the production image, starts the default Compose
+#                stack and runs bounded real-HTTP checks (scripts/smoke.sh)
 #
-# No secrets are used: GITHUB_TOKEN is read-only and the tests are hermetic.
+# Docker jobs always tear their Compose project down (`down -v`), even when a
+# step fails, and print container logs on failure for diagnosis.
+#
+# No secrets are used: GITHUB_TOKEN is read-only, test data is synthetic and
+# the database credentials are the disposable defaults in compose.yaml.
 # -----------------------------------------------------------------------------
 
 name: CI
@@ -25,7 +26,7 @@ on:
   push:
     branches: [main]
 
-# least privilege: the job only needs to read the repository
+# least privilege: the jobs only need to read the repository
 permissions:
   contents: read
 
@@ -35,7 +36,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # keep in step with the uv version used locally
+  # keep in step with the uv version used locally and in the Dockerfile
   UV_VERSION: "0.11.32"
 
 jobs:
@@ -57,7 +58,7 @@ jobs:
       - name: Install uv (pinned)
         run: python -m pip install "uv==${UV_VERSION}"
 
-      # 3. locked install of runtime + dev dependencies
+      # 3. locked install of runtime + dev dependencies (fails if uv.lock is stale)
       - name: Install dependencies
         run: uv sync --locked
 
@@ -65,10 +66,70 @@ jobs:
       - name: Ruff lint
         run: uv run --locked ruff check .
 
-      # 5.
+      # 5. no rewrites in CI
       - name: Ruff format check
         run: uv run --locked ruff format --check .
 
       # 6.
       - name: Unit tests
         run: uv run --locked pytest -m 'not integration'
+
+  integration:
+    name: Integration tests (PostgreSQL)
+    runs-on: ubuntu-latest
+    # image build + database start + suite take a few minutes at most
+    timeout-minutes: 15
+    env:
+      COMPOSE_TEST: docker compose -p p2t-test --profile test
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # 1. same command as the README; exit code is the suite's
+      - name: Run integration suite
+        run: ${COMPOSE_TEST} run --build --rm test
+
+      # 2. database logs help diagnose connection or migration failures
+      - name: Show database logs
+        if: failure()
+        run: ${COMPOSE_TEST} logs db-test
+
+      # 3. always remove the disposable database and network
+      - name: Tear down
+        if: always()
+        run: ${COMPOSE_TEST} down -v
+
+  smoke:
+    name: Image build and HTTP smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      COMPOSE_SMOKE: docker compose -p p2t-smoke
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # 1. build the production (runtime) image and start db + api; --wait
+      #    returns once health checks pass, bounded by --wait-timeout
+      - name: Build and start the stack
+        run: ${COMPOSE_SMOKE} up --build --detach --wait --wait-timeout 120
+
+      # 2. the runtime image must run as the unprivileged app user
+      - name: Check the API container is non-root
+        run: test "$(${COMPOSE_SMOKE} exec -T api id -u)" = "10001"
+
+      # 3. bounded real-HTTP checks against http://127.0.0.1:8000
+      - name: HTTP smoke checks
+        run: scripts/smoke.sh
+
+      # 4.
+      - name: Show container logs
+        if: failure()
+        run: ${COMPOSE_SMOKE} logs
+
+      # 5. always remove the containers, network and volume
+      - name: Tear down
+        if: always()
+        run: ${COMPOSE_SMOKE} down -v

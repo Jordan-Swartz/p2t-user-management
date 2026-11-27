@@ -17,17 +17,26 @@ Flow:
 
 Notes:
   - Only settings the code actually uses live here. Later stages add their own
-    fields (database URL, Auth0 values) as they need them.
+    fields (Auth0 values) as they need them.
   - hide_input_in_errors keeps submitted values out of validation errors, so a
-    misconfigured secret added later is never echoed into logs.
+    misconfigured secret is never echoed into logs.
+  - DATABASE_URL is required and has no default: the app refuses to start
+    rather than guess a database. It is held as a SecretStr so the password
+    never appears in a repr, log line or traceback.
 """
 
-from pydantic import Field
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 # Upper bound for the API title shown in the OpenAPI docs; long enough for any
 # reasonable name, short enough to reject accidental junk such as a pasted file.
 MAX_APP_NAME_LENGTH = 100
+
+# The only SQLAlchemy dialect+driver the app is built and tested against
+# (PostgreSQL through Psycopg 3); anything else is a configuration mistake.
+REQUIRED_DATABASE_DRIVER = "postgresql+psycopg"
 
 
 class Settings(BaseSettings):
@@ -52,3 +61,21 @@ class Settings(BaseSettings):
         min_length=1,
         max_length=MAX_APP_NAME_LENGTH,
     )
+
+    # SQLAlchemy URL, e.g. postgresql+psycopg://user:password@db:5432/p2t
+    database_url: SecretStr
+
+    @field_validator("database_url")
+    @classmethod
+    def require_postgres_psycopg_url(cls, value: SecretStr) -> SecretStr:
+        """Reject URLs that SQLAlchemy cannot parse or that use another driver."""
+        try:
+            url = make_url(value.get_secret_value())
+        except ArgumentError:
+            # message deliberately omits the value, which contains the password
+            raise ValueError("must be a valid SQLAlchemy database URL") from None
+        if url.drivername != REQUIRED_DATABASE_DRIVER:
+            raise ValueError(f"must use the {REQUIRED_DATABASE_DRIVER}:// scheme")
+        if not url.database:
+            raise ValueError("must name a database")
+        return value

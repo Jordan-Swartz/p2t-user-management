@@ -1,0 +1,110 @@
+# -----------------------------------------------------------------------------
+# compose.yaml
+# -----------------------------------------------------------------------------
+#
+# Local stack: `docker compose up --build`
+#
+#   db   PostgreSQL 17; data in the named volume `pgdata`; port NOT published
+#        (reachable only by other services on the Compose network)
+#   api  this repo's image; waits for db to pass a TCP health probe, runs the
+#        migrations, then serves on http://127.0.0.1:8000 (host loopback only)
+#
+# Start-up order:
+#   1. db starts; its healthcheck runs pg_isready over TCP (-h 127.0.0.1),
+#      which succeeds only once the real server accepts network connections,
+#      not while the image's temporary socket-only init server is running
+#   2. api starts after db is healthy; its entrypoint applies migrations and
+#      exits non-zero on failure, so the API never serves a stale schema
+#   3. api healthcheck polls /healthz (process liveness only)
+#
+# Test profile (isolated, disposable; never touches `db` or `pgdata`):
+#   docker compose -p p2t-test --profile test run --build --rm test
+#   docker compose -p p2t-test --profile test down -v
+#
+#   db-test  separate PostgreSQL 17 with its data on tmpfs (gone on stop)
+#   test     runs the integration suite from the Dockerfile `test` stage
+#            against db-test; the suite applies the migrations itself
+#
+# Credentials: the defaults below are for this loopback-only development stack
+# with synthetic data. Override them with environment variables or an untracked
+# .env file (see .env.example). This pre-auth stage must not be exposed beyond
+# localhost.
+# -----------------------------------------------------------------------------
+
+name: p2t
+
+x-db-credentials: &db-credentials
+  POSTGRES_USER: ${POSTGRES_USER:-p2t}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-p2t-local-dev-only}
+  POSTGRES_DB: ${POSTGRES_DB:-p2t}
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      <<: *db-credentials
+    volumes:
+      # postgres:17 keeps its cluster here; the named volume survives
+      # container restarts and `docker compose down` (but not `down -v`)
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+  api:
+    build:
+      context: .
+      target: runtime
+    environment:
+      APP_NAME: ${APP_NAME:-P2T User Management API}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-p2t}:${POSTGRES_PASSWORD:-p2t-local-dev-only}@db:5432/${POSTGRES_DB:-p2t}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      # host loopback only; Uvicorn listens on 0.0.0.0 inside the container
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      # the slim image has no curl; use the venv's Python for a bounded probe
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  # --- integration tests (profile: test) -----------------------------------
+
+  db-test:
+    image: postgres:17
+    profiles: [test]
+    environment:
+      POSTGRES_USER: p2t_test
+      POSTGRES_PASSWORD: p2t-test-only
+      # the suite refuses to run unless the database name ends in _test
+      POSTGRES_DB: p2t_test
+    # in-memory data directory: every run starts empty, nothing persists
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U p2t_test -d p2t_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+  test:
+    profiles: [test]
+    build:
+      context: .
+      target: test
+    environment:
+      DATABASE_URL: postgresql+psycopg://p2t_test:p2t-test-only@db-test:5432/p2t_test
+    depends_on:
+      db-test:
+        condition: service_healthy
+
+volumes:
+  pgdata:

@@ -1,0 +1,13 @@
+# Build context allow-list: only what the image needs is sent to the builder,
+# so local .env files, virtualenvs, caches and Git history never reach a layer.
+*
+!pyproject.toml
+!uv.lock
+!.python-version
+!alembic.ini
+!migrations/
+!backend/
+!docker/entrypoint.sh
+# only the `test` stage copies tests/; the runtime stage never does
+!tests/
+**/__pycache__
