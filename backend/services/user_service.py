@@ -42,7 +42,7 @@ Lifecycle:
   backend.db.get_session creates and closes the Session; this module only
   decides when a write is committed or rolled back.
 
-Logging: only user IDs and counts are logged; name, age and state are
+Logging: only user IDs are logged; name, age and state are
 personal data and never appear in log lines.
 """
 
