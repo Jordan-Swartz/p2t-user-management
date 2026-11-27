@@ -1,11 +1,12 @@
 // The directory owns the active filter and reloads that same query after a successful mutation.
 // A superseded filter request cannot replace a newer result.
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Icon, StateSelect } from "./controls.jsx";
 import { states } from "./states.js";
 import { UserDialog } from "./UserDialog.jsx";
 
 export function Directory({ api, permissions, onLogOut, onSignIn }) {
+  const filterControl = useRef(null);
   const [filter, setFilter] = useState("");
   const [version, setVersion] = useState(0);
   const [result, setResult] = useState(null);
@@ -30,6 +31,14 @@ export function Directory({ api, permissions, onLogOut, onSignIn }) {
     load();
     return () => controller.abort();
   }, [api, filter, version]);
+
+  // A refreshed list replaces its row buttons. Give keyboard users a stable
+  // destination when a successful edit or delete removes the original opener.
+  useEffect(() => {
+    if (version > 0 && document.activeElement === document.body) {
+      filterControl.current?.focus({ preventScroll: true });
+    }
+  }, [version]);
 
   function saved() {
     const messages = {
@@ -62,6 +71,7 @@ export function Directory({ api, permissions, onLogOut, onSignIn }) {
       </p>
       <div className="toolbar">
         <StateSelect
+          ref={filterControl}
           aria-label="Filter by birth state"
           placeholder="All birth states"
           value={filter}

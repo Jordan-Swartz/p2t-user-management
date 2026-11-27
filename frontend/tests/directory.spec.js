@@ -85,6 +85,7 @@ test("create, edit and delete refresh the active filter", async ({ page }) => {
   await page.keyboard.press("Enter");
   await modal.getByRole("button", { name: "Delete user" }).click();
   await expect(page.getByText("No users born in California.")).toBeVisible();
+  await expect(page.getByLabel("Filter by birth state")).toBeFocused();
   expect(writes).toEqual(["POST", "PUT", "DELETE"]);
 });
 
@@ -199,4 +200,34 @@ test("failed reads offer a retry for the selected state", async ({ page }) => {
   await expect(page.locator(".summary")).toHaveText(
     "Showing 1 user born in Washington",
   );
+});
+
+test("results and toolbar stay on the newest filter during a slow request", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1728, height: 1117 });
+  await openDirectory(page);
+  await expect(page.locator(".summary")).toHaveText("Showing 6 users");
+  const filter = page.getByLabel("Filter by birth state");
+  const initialY = (await filter.boundingBox()).y;
+  let release;
+  const delayed = new Promise((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/users?birth_state=CA", async (route) => {
+    await delayed;
+    await route.fulfill({ json: [initialRows[0]] });
+  });
+  const requested = page.waitForRequest("**/api/users?birth_state=CA");
+  await filter.selectOption("CA");
+  await requested;
+  await filter.selectOption("TX");
+  try {
+    await expect(page.getByRole("rowheader")).toHaveText("Taylor Brooks");
+  } finally {
+    release();
+  }
+  await page.unrouteAll({ behavior: "wait" });
+  await expect(page.getByRole("rowheader")).toHaveText("Taylor Brooks");
+  expect((await filter.boundingBox()).y).toBe(initialY);
 });

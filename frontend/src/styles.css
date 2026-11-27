@@ -40,6 +40,10 @@ body::before {
   min-height: 100svh;
   padding: clamp(24px, 4.85vw, 84px) 0;
 }
+/* The filter keeps its position as results load or shrink to one row. */
+#root:has(.dashboard) {
+  align-items: start;
+}
 .glass {
   background: rgb(0 19 24 / 24%);
   border: 1px solid var(--edge);
