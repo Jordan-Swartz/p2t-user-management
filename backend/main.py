@@ -8,10 +8,16 @@ endpoints live in backend/routes/, configuration in backend/settings.py,
 database plumbing in backend/db.py, error mapping in backend/errors.py and
 request context/logging in backend/middleware.py.
 
-Run with:  uv run --locked uvicorn backend.main:app   (needs DATABASE_URL)
+Run with:  uv run --locked uvicorn --factory backend.main:create_app
+           (needs DATABASE_URL)
+
+Nothing is built at import time: there is no module-level `app`. Uvicorn's
+--factory flag calls create_app() once at startup, so importing this module
+(as tests and tools do) never reads the environment or .env, configures
+logging or creates an engine.
 
 Flow:
-  uvicorn imports backend.main:app
+  uvicorn --factory calls create_app()
         |
         v   1. load and validate Settings (invalid config stops startup here)
         |
@@ -31,7 +37,7 @@ Lifecycle:
   down (lifespan), which closes every pooled connection.
 
 Tests call create_app() with their own Settings, so they never depend on the
-developer's environment or .env file.
+developer's environment or .env file (see tests/unit/conftest.py).
 """
 
 from collections.abc import AsyncIterator
@@ -85,7 +91,3 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(users.router)
 
     return app
-
-
-# module-level app for `uvicorn backend.main:app`
-app = create_app()

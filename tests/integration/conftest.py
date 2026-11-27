@@ -10,8 +10,9 @@ Run through Compose (see README):
 Flow:
   pytest session starts
         |
-        v   1. read DATABASE_URL and refuse to continue unless the database
-        |      name ends in "_test", so the suite can never wipe demo data
+        v   1. read DATABASE_URL from the environment (never .env) and refuse
+        |      to continue unless it is set and the database name ends in
+        |      "_test", so the suite can never wipe demo data
         |
         v   2. apply the Alembic migrations (the same ones the API container
         |      runs), so the tests exercise the real schema
@@ -32,6 +33,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from sqlalchemy import Engine, text
 from sqlalchemy.engine import make_url
 
@@ -42,21 +44,24 @@ from backend.settings import Settings
 # Guard against pointing the suite at a non-disposable database.
 REQUIRED_DATABASE_SUFFIX = "_test"
 ALEMBIC_INI = Path(__file__).parents[2] / "alembic.ini"
+_NEEDS_TEST_DATABASE = (
+    "Integration tests need DATABASE_URL to name a disposable database ending in "
+    f"'{REQUIRED_DATABASE_SUFFIX}'. Run them with: "
+    "docker compose -p p2t-test --profile test run --build --rm test"
+)
 
 
 @pytest.fixture(scope="session")
 def settings() -> Settings:
     """Settings from the environment, refusing any database not named *_test."""
-    # 1.
-    settings = Settings(_env_file=None)
+    # 1. environment only (never .env): the test container sets DATABASE_URL
+    try:
+        settings = Settings(_env_file=None)
+    except ValidationError:
+        pytest.fail(_NEEDS_TEST_DATABASE, pytrace=False)
     database = make_url(settings.database_url.get_secret_value()).database or ""
     if not database.endswith(REQUIRED_DATABASE_SUFFIX):
-        pytest.fail(
-            "Integration tests need DATABASE_URL to name a disposable database ending in "
-            f"'{REQUIRED_DATABASE_SUFFIX}'. Run them with: "
-            "docker compose -p p2t-test --profile test run --build --rm test",
-            pytrace=False,
-        )
+        pytest.fail(_NEEDS_TEST_DATABASE, pytrace=False)
     return settings
 
 

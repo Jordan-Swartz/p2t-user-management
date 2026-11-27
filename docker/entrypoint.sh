@@ -19,4 +19,4 @@ set -eu
 alembic upgrade head
 
 # 2.
-exec uvicorn backend.main:app --host 0.0.0.0 --port "${PORT:-8000}" --no-access-log
+exec uvicorn --factory backend.main:create_app --host 0.0.0.0 --port "${PORT:-8000}" --no-access-log

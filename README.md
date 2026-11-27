@@ -117,7 +117,7 @@ migrations, then start Uvicorn:
 ```bash
 export DATABASE_URL='postgresql+psycopg://USER:PASSWORD@127.0.0.1:5432/DBNAME'
 uv run --locked alembic upgrade head
-uv run --locked uvicorn backend.main:app
+uv run --locked uvicorn --factory backend.main:create_app
 ```
 
 Uvicorn listens on `http://127.0.0.1:8000` by default. In another terminal:
@@ -141,7 +141,9 @@ in the repository root. Invalid values stop the app at startup.
 
 ## Lint, format and test
 
-Lint, format and unit tests (no database or Docker needed):
+Lint, format and unit tests (no database or Docker needed). Unit tests ignore
+your shell's `DATABASE_URL`/`APP_NAME` and any `.env` file, so they give the
+same result on every machine:
 
 ```bash
 uv run --locked ruff check .
@@ -202,8 +204,9 @@ Dockerfile         locked dependency install + non-root runtime image
 compose.yaml       db + api stack, plus db-test + test under the `test` profile
 scripts/smoke.sh   bounded real-HTTP smoke check (used by CI)
 tests/
-  conftest.py      shared setup (placeholder DATABASE_URL for unit tests)
-  unit/            fast tests with no external services
+  conftest.py      shared notes on how each suite gets its configuration
+  unit/            fast tests with no external services; unit/conftest.py hides
+                   your shell's settings variables and .env from every test
   integration/     TestClient + real PostgreSQL (Compose `test` profile):
                    test_users_api.py (create/read, schema, migrations),
                    test_users_crud.py (list/filter/PUT/DELETE, rollback, 500)

@@ -7,7 +7,8 @@
 # - Dependencies are resolved and pinned in uv.lock; install with
 #   `uv sync --locked` so local runs and CI use identical versions.
 # - The project is not packaged or published: `backend/` is imported from the
-#   repository root (`uvicorn backend.main:app`), so no build system is declared.
+#   repository root (`uvicorn --factory backend.main:create_app`), so no build
+#   system is declared.
 # - Ruff and pytest settings below are the single source for both local runs
 #   and the CI workflow (.github/workflows/ci.yml).
 # -----------------------------------------------------------------------------
