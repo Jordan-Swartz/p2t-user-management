@@ -2,10 +2,10 @@
 
 Containerized user-records REST API for the P2T Coding Challenge, built with
 FastAPI, PostgreSQL 17 and Python 3.12. This README covers the current stage
-only: the PostgreSQL-backed Docker Compose stack, the first API slice (create
-and fetch a user), health/readiness checks, structured logging and CI. The
-remaining CRUD endpoints, authentication and the browser UI are added in later
-stages. This pre-authentication stage is for local use with synthetic data only.
+only: the PostgreSQL-backed Docker Compose stack, the complete user CRUD API
+with birth-state filtering, health/readiness checks, structured logging and
+CI. Authentication and the browser UI are added in later stages. This
+pre-authentication stage is for local use with synthetic data only.
 
 ## Prerequisites
 
@@ -44,31 +44,62 @@ uv sync --locked
 
 ## API (current stage)
 
-| Request                | Success                                         | Errors |
-| ---------------------- | ----------------------------------------------- | ------ |
-| `POST /api/users`      | `201`, created record, `Location: /api/users/{id}` | `422` invalid body or malformed JSON |
-| `GET /api/users/{id}`  | `200`, record                                   | `404` missing, `422` invalid ID |
-| `GET /healthz`         | `200 {"status":"ok"}` while the process runs    | |
-| `GET /readyz`          | `200 {"status":"ok"}` when the database answers | `503 {"status":"unavailable"}` |
+| Request                          | Success                                            | Errors |
+| -------------------------------- | -------------------------------------------------- | ------ |
+| `POST /api/users`                | `201`, created record, `Location: /api/users/{id}` | `422` invalid body or malformed JSON |
+| `GET /api/users`                 | `200`, array of records ordered by ID (`[]` if none) | |
+| `GET /api/users?birth_state=AZ`  | `200`, only records born in that state (`[]` if none) | `422` invalid state |
+| `GET /api/users/{id}`            | `200`, record                                      | `404` missing, `422` invalid ID |
+| `PUT /api/users/{id}`            | `200`, replaced record with the same ID            | `404` missing, `422` invalid ID or body |
+| `DELETE /api/users/{id}`         | `204`, empty body                                  | `404` missing or already deleted, `422` invalid ID |
+| `GET /healthz`                   | `200 {"status":"ok"}` while the process runs       | |
+| `GET /readyz`                    | `200 {"status":"ok"}` when the database answers    | `503 {"status":"unavailable"}` |
 
-Body rules: exactly `name`, `age` and `birth_state`; unknown fields (including
-`id`) are rejected. `name` is trimmed and must be 1 to 120 characters. `age` must
-be a JSON integer from 0 to 130 (not a string, boolean or float). `birth_state`
-is trimmed and upper-cased, and must be one of the 50 U.S. state abbreviations.
-Validation errors return `{"detail": [{"loc": [...], "msg": "...", "type": "..."}]}`
-without echoing submitted values; unexpected failures return
-`500 {"detail": "Internal server error"}`.
+Body rules (POST and PUT): exactly `name`, `age` and `birth_state`, all
+required, because PUT is a full replacement; unknown fields (including `id`)
+are rejected. `name` is trimmed and must be 1 to 120 characters. `age` must be
+a JSON integer from 0 to 130 (not a string, boolean or float). `birth_state` is
+trimmed and upper-cased, and must be one of the 50 U.S. state abbreviations;
+the `birth_state` filter is normalized the same way (`?birth_state=%20az`
+matches `AZ`). IDs are positive integers up to 2147483647. Validation errors
+return `{"detail": [{"loc": [...], "msg": "...", "type": "..."}]}` without
+echoing submitted values; missing records return `404 {"detail":"User not found"}`;
+unexpected failures return `500 {"detail": "Internal server error"}`.
+
+Full lifecycle against `docker compose up --build` (IDs assume an empty database):
 
 ```bash
-curl -i -X POST http://127.0.0.1:8000/api/users \
-  -H 'Content-Type: application/json' \
+API=http://127.0.0.1:8000/api/users
+
+curl -i -X POST $API -H 'Content-Type: application/json' \
   -d '{"name": "Avery Brooks", "age": 31, "birth_state": "az"}'
-# HTTP/1.1 201 Created, Location: /api/users/1
+# 201 Created, Location: /api/users/1
 # {"id":1,"name":"Avery Brooks","age":31,"birth_state":"AZ"}
 
-curl -i http://127.0.0.1:8000/api/users/1      # 200 and the record
-curl -i http://127.0.0.1:8000/api/users/999    # 404 {"detail":"User not found"}
-curl -i http://127.0.0.1:8000/readyz           # 200, or 503 while the database is down
+curl -i -X POST $API -H 'Content-Type: application/json' \
+  -d '{"name": "Jordan Lee", "age": 45, "birth_state": "TX"}'
+# 201 Created, Location: /api/users/2
+
+curl -i $API                        # 200 [{"id":1,...,"birth_state":"AZ"},{"id":2,...,"birth_state":"TX"}]
+curl -i "$API?birth_state=tx"       # 200 [{"id":2,"name":"Jordan Lee","age":45,"birth_state":"TX"}]
+curl -i "$API?birth_state=WY"       # 200 []
+curl -i "$API?birth_state=ZZ"       # 422, loc ["query","birth_state"]
+curl -i $API/1                      # 200 {"id":1,"name":"Avery Brooks","age":31,"birth_state":"AZ"}
+
+curl -i -X PUT $API/1 -H 'Content-Type: application/json' \
+  -d '{"name": "Avery Lee", "age": 32, "birth_state": "CO"}'
+# 200 {"id":1,"name":"Avery Lee","age":32,"birth_state":"CO"}
+
+curl -i -X DELETE $API/1            # 204 No Content, empty body
+curl -i $API/1                      # 404 {"detail":"User not found"}
+curl -i -X DELETE $API/1            # 404 (repeated delete)
+
+# invalid input: 422 with field locations only
+curl -i -X POST $API -H 'Content-Type: application/json' -d '{"name": "x", "age": "31", "birth_state": "ZZ"}'
+curl -i -X PUT $API/2 -H 'Content-Type: application/json' -d '{"name": "Jordan Lee"}'   # partial body
+curl -i -X POST $API -H 'Content-Type: application/json' -d '{"name": "Avery"'          # malformed JSON
+curl -i $API/0                      # invalid ID
+curl -i http://127.0.0.1:8000/readyz   # 200, or 503 while the database is down
 ```
 
 Every response carries a server-generated `X-Request-ID` header. The API logs
@@ -133,7 +164,10 @@ ending in `_test`. The command can be repeated; running `pytest` without
 `-m 'not integration'` outside that container fails the integration tests with
 that explanation.
 
-HTTP smoke check against the production image (bounded; synthetic data only):
+HTTP smoke check against the production image: health and readiness, then
+the full create, list, filter, replace and delete lifecycle with its 404 and
+422 cases. It is bounded (per-request and readiness time limits), sends only
+synthetic data and deletes the records it created, even when a step fails:
 
 ```bash
 docker compose -p p2t-smoke up --build --detach --wait --wait-timeout 120
@@ -160,7 +194,7 @@ backend/
   logging_config.py JSON stdout logging with sanitized exceptions
   us_states.py     the 50 accepted U.S. state abbreviations
   routes/health.py GET /healthz liveness, GET /readyz database readiness
-  routes/users.py  POST /api/users, GET /api/users/{id} (thin HTTP layer)
+  routes/users.py  /api/users create, list/filter, get, replace, delete (thin HTTP layer)
   services/user_service.py user operations and transaction boundaries
 migrations/        Alembic environment and revisions (alembic.ini at the root)
 docker/            container entrypoint (migrate, then start Uvicorn)
@@ -170,5 +204,7 @@ scripts/smoke.sh   bounded real-HTTP smoke check (used by CI)
 tests/
   conftest.py      shared setup (placeholder DATABASE_URL for unit tests)
   unit/            fast tests with no external services
-  integration/     TestClient + real PostgreSQL (Compose `test` profile)
+  integration/     TestClient + real PostgreSQL (Compose `test` profile):
+                   test_users_api.py (create/read, schema, migrations),
+                   test_users_crud.py (list/filter/PUT/DELETE, rollback, 500)
 ```
