@@ -7,7 +7,9 @@ test("list, create, replace and delete use the existing same-origin contract", a
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
     calls.push([url, init]);
-    return init.method === "DELETE" ? new Response(null, { status: 204 }) : Response.json([]);
+    return init.method === "DELETE"
+      ? new Response(null, { status: 204 })
+      : Response.json([]);
   });
   let count = 0;
   const api = createUsersApi(async () => "fixture-" + ++count);
@@ -17,10 +19,16 @@ test("list, create, replace and delete use the existing same-origin contract", a
   await api.create(fields);
   await api.replace(2, fields);
   assert.equal(await api.remove(2), null);
-  assert.deepEqual(calls.map(([url, init]) => [url, init.method]), [
-    ["/api/users", "GET"], ["/api/users?birth_state=AK", "GET"], ["/api/users", "POST"],
-    ["/api/users/2", "PUT"], ["/api/users/2", "DELETE"],
-  ]);
+  assert.deepEqual(
+    calls.map(([url, init]) => [url, init.method]),
+    [
+      ["/api/users", "GET"],
+      ["/api/users?birth_state=AK", "GET"],
+      ["/api/users", "POST"],
+      ["/api/users/2", "PUT"],
+      ["/api/users/2", "DELETE"],
+    ],
+  );
   calls.forEach(([, init], i) => {
     assert.equal(init.headers.Authorization, "Bearer fixture-" + (i + 1));
     assert.equal(init.credentials, "omit");
@@ -38,18 +46,32 @@ test("token retrieval failure or an empty token prevents the request", async (t)
 });
 
 test("validation errors retain their field label and message", async (t) => {
-  t.mock.method(globalThis, "fetch", () => Response.json({
-    detail: [{ loc: ["body", "age"], msg: "Must be an integer" }],
-  }, { status: 422 }));
+  t.mock.method(globalThis, "fetch", () =>
+    Response.json(
+      {
+        detail: [{ loc: ["body", "age"], msg: "Must be an integer" }],
+      },
+      { status: 422 },
+    ),
+  );
   await assert.rejects(createUsersApi(() => "fixture").create({}), {
-    status: 422, message: "Age: Must be an integer",
+    status: 422,
+    message: "Age: Must be an integer",
   });
 });
 
 test("display permissions default to none on opaque or unexpected payloads", () => {
-  const token = (claims) => "fixture." + btoa(JSON.stringify(claims)) + ".fixture";
-  for (const value of ["opaque", token({}), token({ permissions: "write:users" })]) {
+  const token = (claims) =>
+    "fixture." + btoa(JSON.stringify(claims)) + ".fixture";
+  for (const value of [
+    "opaque",
+    token({}),
+    token({ permissions: "write:users" }),
+  ]) {
     assert.equal(permissionsForDisplay(value).size, 0);
   }
-  assert.deepEqual([...permissionsForDisplay(token({ permissions: ["read:users"] }))], ["read:users"]);
+  assert.deepEqual(
+    [...permissionsForDisplay(token({ permissions: ["read:users"] }))],
+    ["read:users"],
+  );
 });
