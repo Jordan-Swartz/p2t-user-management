@@ -13,9 +13,32 @@ Auth0 Universal Login authenticates reviewers. FastAPI checks permissions on eve
 
 ## Run with Docker Compose
 
+### Recommended: the published image
+
+Run the released, CI-verified image from GHCR. Nothing is built locally and
+no registry login is needed (the package is public):
+
+```bash
+git clone https://github.com/Jordan-Swartz/p2t-user-management.git
+cd p2t-user-management
+P2T_IMAGE=ghcr.io/jordan-swartz/p2t-user-management@sha256:<digest> \
+  docker compose -f compose.yaml -f compose.release.yaml up
+```
+
+Use the digest from the latest **Release** run summary in GitHub Actions. The
+image is published for `linux/amd64` and `linux/arm64`. Check which commit it
+was built from with
+`docker compose -f compose.yaml -f compose.release.yaml exec api printenv APP_REVISION`.
+Releases, rollback and hosted-deployment settings are in
+[docs/deployment.md](docs/deployment.md).
+
+### Build from source
+
 ```bash
 docker compose up --build
 ```
+
+Both ways run the same stack and settings described below.
 
 Open [the user directory](http://127.0.0.1:8000) and choose **Sign in**.
 Use the Administrator or Viewer account provided privately. Both
@@ -279,6 +302,20 @@ every push to `main`. The four jobs cover backend lint, format and unit tests, t
 React build and browser suite, PostgreSQL integration, and production-image HTTP smoke. The Docker
 jobs always tear their Compose project down, even when a step fails.
 
+Verify a prebuilt image without rebuilding it (revision, platform, non-root
+user, then the same smoke check, in a separate `p2t-verify` project whose
+database is deleted afterwards):
+
+```bash
+scripts/verify-image.sh ghcr.io/jordan-swartz/p2t-user-management@sha256:<digest> <commit SHA> [linux/arm64]
+```
+
+The manual **Release** workflow (`.github/workflows/release.yml`, `main` only)
+re-runs all of CI on the exact commit, publishes the multi-platform image to
+GHCR and runs `verify-image.sh` on the published digest for each platform. On
+pull requests that touch image inputs it builds and verifies both platforms
+without publishing. See [docs/deployment.md](docs/deployment.md).
+
 ## Project layout
 
 ```text
@@ -300,9 +337,13 @@ backend/
 frontend/          React, Auth0 SDK, Vite and browser tests
 migrations/        Alembic environment and revisions (alembic.ini at the root)
 docker/            container entrypoint (migrate, then start Uvicorn)
+docs/deployment.md release, runtime settings, TLS, migrations and rollback runbook
 Dockerfile         locked dependency install + non-root runtime image
 compose.yaml       db + api stack, plus db-test + test under the `test` profile
+compose.release.yaml override that runs a prebuilt image (P2T_IMAGE) instead of building
 scripts/smoke.sh   bounded real-HTTP smoke check of the production image (used by CI)
+scripts/verify-image.sh   run a prebuilt image on a fresh database and smoke it
+scripts/setup-multiarch-builder.sh   QEMU + BuildKit set-up for the release workflow
 postman/           Postman collection with OAuth 2.0 (PKCE) collection auth
 tests/
   conftest.py      shared notes on how each suite gets its configuration
