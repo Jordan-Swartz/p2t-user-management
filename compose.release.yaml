@@ -2,20 +2,26 @@
 # compose.release.yaml
 # -----------------------------------------------------------------------------
 #
-# Override for compose.yaml that runs a prebuilt API image (for example the
-# published GHCR release) instead of building it from this checkout:
+# Override for compose.yaml that runs the published, verified API image from
+# GHCR instead of building it from this checkout:
 #
-#   P2T_IMAGE=ghcr.io/jordan-swartz/p2t-user-management@sha256:<digest> \
-#     docker compose -f compose.yaml -f compose.release.yaml up
+#   docker compose -f compose.yaml -f compose.release.yaml up
 #
-# Everything else comes from compose.yaml unchanged: the db service and its
-# pgdata volume, the public reviewer Auth0 defaults, loopback-only port 8000,
-# health checks and migration-before-start. `docker compose up --build` on
-# compose.yaml alone still builds from source.
+# Pinned release (verified by the Release workflow and the human gate):
+#   image   ghcr.io/jordan-swartz/p2t-user-management@sha256:0506e6f2...8810
+#   source  commit 712b8452d131efcc0e9ff960af6fc59028b81d5f (the image's
+#           APP_REVISION). Later commits that change only Compose files,
+#           docs or workflows do not change the image; see docs/deployment.md
+#           ("Image source commit and delivery commits").
 #
-#   P2T_IMAGE    image reference to run; pin a digest (@sha256:...) so the
-#                exact image the release workflow verified is the one that
-#                runs. The release run summary prints the reference.
+# Everything else comes from compose.yaml unchanged: project name `p2t`, the
+# db service and its pgdata volume, the public reviewer Auth0 defaults,
+# loopback-only port 8000, health checks and migration-before-start.
+# `docker compose up --build` on compose.yaml alone still builds from source.
+#
+#   P2T_IMAGE    optional override (another digest, or a locally built tag);
+#                `export` it or put it in .env so later exec/logs/down
+#                commands use the same image
 #   build        removed (!reset), so Compose never rebuilds the image locally
 #   pull_policy  missing: pull once, then reuse the local copy; a digest
 #                reference cannot change, so this never runs stale code
@@ -23,6 +29,6 @@
 
 services:
   api:
-    image: ${P2T_IMAGE:?set P2T_IMAGE to the image reference from the release summary, e.g. ghcr.io/jordan-swartz/p2t-user-management@sha256:...}
+    image: ${P2T_IMAGE:-ghcr.io/jordan-swartz/p2t-user-management@sha256:0506e6f2db7d53d9b27e4b04110fac5b106623d1603cd8c1a2024eab88188810}
     build: !reset null
     pull_policy: missing

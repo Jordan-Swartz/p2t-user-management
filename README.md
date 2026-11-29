@@ -16,19 +16,20 @@ Auth0 Universal Login authenticates reviewers. FastAPI checks permissions on eve
 ### Recommended: the published image
 
 Run the released, CI-verified image from GHCR. Nothing is built locally and
-no registry login is needed (the package is public):
+no registry login is needed:
 
 ```bash
 git clone https://github.com/Jordan-Swartz/p2t-user-management.git
 cd p2t-user-management
-P2T_IMAGE=ghcr.io/jordan-swartz/p2t-user-management@sha256:<digest> \
-  docker compose -f compose.yaml -f compose.release.yaml up
+docker compose -f compose.yaml -f compose.release.yaml up
 ```
 
-Use the digest from the latest **Release** run summary in GitHub Actions. The
-image is published for `linux/amd64` and `linux/arm64`. Check which commit it
-was built from with
+`compose.release.yaml` pins the verified image by digest
+(`ghcr.io/jordan-swartz/p2t-user-management@sha256:0506e6f2…8810`, built from
+commit `712b845`, for `linux/amd64` and `linux/arm64`). Check the running
+image's source commit with
 `docker compose -f compose.yaml -f compose.release.yaml exec api printenv APP_REVISION`.
+To run another image, set `P2T_IMAGE` (export it or put it in `.env`).
 Releases, rollback and hosted-deployment settings are in
 [docs/deployment.md](docs/deployment.md).
 
@@ -38,7 +39,10 @@ Releases, rollback and hosted-deployment settings are in
 docker compose up --build
 ```
 
-Both ways run the same stack and settings described below.
+Both commands use the same Compose project (`p2t`) and therefore the same
+containers and `pgdata` volume, so run one at a time; records created with one
+are visible to the other. Use `docker compose down -v` first, or add
+`-p <another-name>`, for a separate empty database.
 
 Open [the user directory](http://127.0.0.1:8000) and choose **Sign in**.
 Use the Administrator or Viewer account provided privately. Both
@@ -340,7 +344,7 @@ docker/            container entrypoint (migrate, then start Uvicorn)
 docs/deployment.md release, runtime settings, TLS, migrations and rollback runbook
 Dockerfile         locked dependency install + non-root runtime image
 compose.yaml       db + api stack, plus db-test + test under the `test` profile
-compose.release.yaml override that runs a prebuilt image (P2T_IMAGE) instead of building
+compose.release.yaml override that runs the pinned GHCR image (or P2T_IMAGE) instead of building
 scripts/smoke.sh   bounded real-HTTP smoke check of the production image (used by CI)
 scripts/verify-image.sh   run a prebuilt image on a fresh database and smoke it
 scripts/setup-multiarch-builder.sh   QEMU + BuildKit set-up for the release workflow
