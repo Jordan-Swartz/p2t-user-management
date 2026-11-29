@@ -20,14 +20,22 @@ set -euo pipefail
 
 # 1.
 sudo apt-get update -qq
+installed=""
 for package in qemu-user-binfmt qemu-user-static; do
     if apt-cache policy "$package" | grep -qE '^ *Candidate: *[^( ]'; then
         sudo apt-get install -y -qq "$package" >/dev/null
+        installed="$package"
         break
     fi
 done
+echo "$(grep -m1 PRETTY_NAME /etc/os-release): installed ${installed:-no QEMU package}"
+# the package registers its handlers through systemd-binfmt; make sure they are loaded
+if [[ ! -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]] && command -v systemctl >/dev/null; then
+    sudo systemctl restart systemd-binfmt || true
+fi
 if [[ ! -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]]; then
     echo "FAIL: QEMU arm64 binfmt handler is not registered" >&2
+    ls /proc/sys/fs/binfmt_misc >&2 || true
     exit 1
 fi
 # the F (fix-binary) flag lets containers use the handler without QEMU inside them
