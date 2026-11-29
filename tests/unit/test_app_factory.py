@@ -18,7 +18,8 @@ import sys
 from pathlib import Path
 
 from backend.settings import Settings
-from tests.unit.conftest import UNIT_DATABASE_URL
+from tests.support.tokens import TEST_AUTH0_AUDIENCE, TEST_AUTH0_DOMAIN
+from tests.unit.conftest import SETTINGS_FIELD_NAMES, UNIT_DATABASE_URL
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 # values a developer might have locally; none may reach a unit test
@@ -26,6 +27,8 @@ HOSTILE_ENV = {
     "DATABASE_URL": "postgresql+psycopg://dev:Zelda-Leak-Marker@prod.invalid:5432/prod",
     "database_url": "not a url",
     "APP_NAME": "",
+    "AUTH0_DOMAIN": "https://attacker.invalid/path",
+    "AUTH0_AUDIENCE": "",
 }
 # bound for each child Python process, so a hang fails the test instead
 SUBPROCESS_TIMEOUT_SECONDS = 60
@@ -36,7 +39,7 @@ def _child_env(**overrides: str) -> dict[str, str]:
     env = {
         name: value
         for name, value in os.environ.items()
-        if name.lower() not in {"database_url", "app_name"}
+        if name.lower() not in SETTINGS_FIELD_NAMES
     }
     env["PYTHONPATH"] = str(REPO_ROOT)
     env.update(overrides)
@@ -72,10 +75,12 @@ def test_unit_fixture_hides_developer_settings() -> None:
     settings = Settings()
     assert settings.database_url.get_secret_value() == UNIT_DATABASE_URL
     assert settings.app_name == "P2T User Management API"
+    assert settings.auth0_domain == TEST_AUTH0_DOMAIN
+    assert settings.auth0_audience == TEST_AUTH0_AUDIENCE
 
 
 def test_unit_tests_pass_with_hostile_developer_environment() -> None:
-    """Guards end to end that a developer's DATABASE_URL/APP_NAME cannot change unit results."""
+    """Guards end to end that a developer's settings variables cannot change unit results."""
     # pytest-in-pytest: run two existing unit modules as a developer would
     result = subprocess.run(  # noqa: S603 - fixed interpreter and arguments
         [

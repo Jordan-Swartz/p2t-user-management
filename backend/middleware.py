@@ -38,7 +38,7 @@ from starlette.datastructures import MutableHeaders
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from backend.errors import is_database_unavailable
+from backend.errors import SERVICE_UNAVAILABLE_DETAIL, is_database_unavailable
 from backend.logging_config import describe_exception, request_id_var
 
 logger = logging.getLogger(__name__)
@@ -48,7 +48,7 @@ REQUEST_ID_HEADER = "X-Request-ID"
 UNMATCHED_ROUTE = "<unmatched>"
 # generic bodies: they never say more than the status code does
 INTERNAL_ERROR_BODY = {"detail": "Internal server error"}
-DATABASE_UNAVAILABLE_BODY = {"detail": "Service temporarily unavailable"}
+DATABASE_UNAVAILABLE_BODY = {"detail": SERVICE_UNAVAILABLE_DETAIL}
 
 
 class RequestContextMiddleware:

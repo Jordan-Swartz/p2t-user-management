@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient
 from backend.db import get_session
 from backend.main import create_app
 from backend.settings import Settings
+from tests.support.tokens import admin_token, bearer, make_test_key_resolver
 
 # distinctive synthetic value; any appearance in a response or log line is a leak
 LEAK_MARKER = "Zelda-Leak-Marker"
@@ -44,7 +45,7 @@ def _stub_session() -> Iterator[_EmptySession]:
 @pytest.fixture
 def app() -> FastAPI:
     """App built from defaults, with a failing test route and a stub session."""
-    application = create_app(Settings(_env_file=None))
+    application = create_app(Settings(_env_file=None), key_resolver=make_test_key_resolver())
 
     @application.get("/test-only/boom/{item_id}")
     def boom(item_id: int) -> None:
@@ -58,7 +59,7 @@ def app() -> FastAPI:
 @pytest.fixture
 def client(app: FastAPI) -> TestClient:
     """Test client for the app above."""
-    return TestClient(app)
+    return TestClient(app, headers=bearer(admin_token()))
 
 
 def _request_logs(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
@@ -172,9 +173,9 @@ def test_request_log_uses_route_template_and_matches_request_id(
 ) -> None:
     """Guards that JSON log lines correlate with the response and omit raw paths and queries."""
     # build the app inside the test so its JSON handler writes to the captured stdout
-    application = create_app(Settings(_env_file=None))
+    application = create_app(Settings(_env_file=None), key_resolver=make_test_key_resolver())
     application.dependency_overrides[get_session] = _stub_session
-    client = TestClient(application)
+    client = TestClient(application, headers=bearer(admin_token()))
     capsys.readouterr()
 
     response = client.get("/api/users/12345?note=" + LEAK_MARKER)
@@ -204,7 +205,7 @@ def test_openapi_documents_user_routes_and_error_bodies(client: TestClient) -> N
 
     post = spec["paths"]["/api/users"]["post"]
     get = spec["paths"]["/api/users/{user_id}"]["get"]
-    assert set(post["responses"]) == {"201", "422", "500", "503"}
-    assert set(get["responses"]) == {"200", "404", "422", "500", "503"}
+    assert set(post["responses"]) == {"201", "401", "403", "422", "500", "503"}
+    assert set(get["responses"]) == {"200", "401", "403", "404", "422", "500", "503"}
     issue = spec["components"]["schemas"]["ValidationIssue"]
     assert set(issue["properties"]) == {"loc", "msg", "type"}

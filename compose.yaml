@@ -8,6 +8,11 @@
 #        (reachable only by other services on the Compose network)
 #   api  this repo's image; waits for db to pass a TCP health probe, runs the
 #        migrations, then serves on http://127.0.0.1:8000 (host loopback only)
+#        Every /api/users route needs an Auth0 access token. AUTH0_DOMAIN and
+#        AUTH0_AUDIENCE default to the project's reviewer tenant (public
+#        values, not secrets); override both to use another tenant. Setting
+#        either to an empty or invalid value stops the API at startup: there
+#        is no unauthenticated mode.
 #
 # Start-up order:
 #   1. db starts; its healthcheck runs pg_isready over TCP (-h 127.0.0.1),
@@ -23,12 +28,13 @@
 #
 #   db-test  separate PostgreSQL 17 with its data on tmpfs (gone on stop)
 #   test     runs the integration suite from the Dockerfile `test` stage
-#            against db-test; the suite applies the migrations itself
+#            against db-test; the suite applies the migrations itself. Its
+#            Auth0 values name a synthetic tenant that is never contacted:
+#            the tests sign their own tokens with in-memory keys
 #
 # Credentials: the defaults below are for this loopback-only development stack
 # with synthetic data. Override them with environment variables or an untracked
-# .env file (see .env.example). This pre-auth stage must not be exposed beyond
-# localhost.
+# .env file (see .env.example). The stack is published on localhost only.
 # -----------------------------------------------------------------------------
 
 name: p2t
@@ -61,6 +67,10 @@ services:
     environment:
       APP_NAME: ${APP_NAME:-P2T User Management API}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-p2t}:${POSTGRES_PASSWORD:-p2t-local-dev-only}@db:5432/${POSTGRES_DB:-p2t}
+      # Auth0 tenant host name and API identifier: public reviewer defaults,
+      # overridable from the environment or .env (empty -> startup fails)
+      AUTH0_DOMAIN: ${AUTH0_DOMAIN-dev-mwbwrg14mkwp65gz.us.auth0.com}
+      AUTH0_AUDIENCE: ${AUTH0_AUDIENCE-https://p2t-user-management/api}
     depends_on:
       db:
         condition: service_healthy
@@ -102,6 +112,9 @@ services:
       target: test
     environment:
       DATABASE_URL: postgresql+psycopg://p2t_test:p2t-test-only@db-test:5432/p2t_test
+      # synthetic tenant, same values as tests/support/tokens.py; never contacted
+      AUTH0_DOMAIN: p2t-test.us.auth0.com
+      AUTH0_AUDIENCE: https://p2t-user-management.test/api
     depends_on:
       db-test:
         condition: service_healthy

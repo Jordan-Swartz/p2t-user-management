@@ -21,7 +21,10 @@ Flow:
         |      so tests are independent of each other and of earlier runs
         |
         v   4. each test gets a TestClient around a freshly built app; the
-        |      `with` block runs the app lifespan, which disposes its engine
+        |      `with` block runs the app lifespan, which disposes its engine.
+        |      The app trusts only the in-memory test signing key
+        |      (tests/support/tokens.py) and the client sends an
+        |      Administrator token by default; tests about roles override it
   session ends: the engine is disposed; db-test's tmpfs data is discarded
   by `docker compose ... down -v`
 """
@@ -38,8 +41,8 @@ from sqlalchemy import Engine, text
 from sqlalchemy.engine import make_url
 
 from backend.db import create_db_engine
-from backend.main import create_app
 from backend.settings import Settings
+from tests.support.tokens import admin_client
 
 # Guard against pointing the suite at a non-disposable database.
 REQUIRED_DATABASE_SUFFIX = "_test"
@@ -94,7 +97,7 @@ def clean_users(engine: Engine) -> None:
 
 @pytest.fixture
 def client(settings: Settings) -> Iterator[TestClient]:
-    """TestClient around a fresh app wired to the test database."""
+    """TestClient around a fresh app on the test database, sending an Administrator token."""
     # 4.
-    with TestClient(create_app(settings)) as test_client:
+    with admin_client(settings) as test_client:
         yield test_client

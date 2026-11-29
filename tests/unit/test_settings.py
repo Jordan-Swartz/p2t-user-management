@@ -3,9 +3,10 @@ tests/unit/test_settings.py
 ---------------------------
 
 Settings validation and fail-fast startup:
-defaults, environment overrides, rejected values, and that invalid
-configuration stops create_app() without echoing the submitted value
-(including the database password inside DATABASE_URL).
+defaults, environment overrides, rejected values (including the Auth0
+domain and audience), and that invalid or missing configuration stops
+create_app() without echoing the submitted value (including the database
+password inside DATABASE_URL).
 
 Every Settings() here passes _env_file=None so a developer's local .env can
 never change the outcome.
@@ -17,7 +18,8 @@ import pytest
 from pydantic import ValidationError
 
 from backend.main import create_app
-from backend.settings import MAX_APP_NAME_LENGTH, Settings
+from backend.settings import MAX_APP_NAME_LENGTH, MAX_AUTH0_AUDIENCE_LENGTH, Settings
+from tests.support.tokens import TEST_AUTH0_AUDIENCE
 
 # syntactically valid URL; nothing in these tests connects to it
 VALID_DATABASE_URL = "postgresql+psycopg://app:not-a-real-password@db.invalid:5432/p2t"
@@ -157,3 +159,100 @@ def test_rejected_database_url_is_not_echoed(monkeypatch: pytest.MonkeyPatch) ->
         Settings(_env_file=None)
 
     assert "leaky-password" not in str(error.value)
+
+
+# --- Auth0 -------------------------------------------------------------------
+
+
+def test_auth0_values_derive_issuer_and_jwks_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Guards that the issuer and JWKS URL are built from the domain, always over https."""
+    monkeypatch.setenv("AUTH0_DOMAIN", "  P2T-Demo.us.Auth0.com ")
+
+    settings = Settings(_env_file=None)
+
+    # trimmed and lower-cased: host names are case-insensitive, `iss` is compared exactly
+    assert settings.auth0_domain == "p2t-demo.us.auth0.com"
+    assert settings.auth0_issuer == "https://p2t-demo.us.auth0.com/"
+    assert settings.auth0_jwks_url == "https://p2t-demo.us.auth0.com/.well-known/jwks.json"
+    assert settings.auth0_audience == TEST_AUTH0_AUDIENCE
+
+
+@pytest.mark.parametrize("name", ["AUTH0_DOMAIN", "AUTH0_AUDIENCE"])
+def test_auth0_settings_are_required(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """Guards fail-closed startup: without the tenant values no token could be verified."""
+    monkeypatch.delenv(name)
+
+    with pytest.raises(ValidationError) as error:
+        Settings(_env_file=None)
+
+    assert error.value.errors()[0]["loc"] == (name.lower(),)
+
+
+@pytest.mark.parametrize(
+    "invalid_domain",
+    [
+        "",
+        "https://p2t-demo.us.auth0.com",
+        "p2t-demo.us.auth0.com/",
+        "p2t-demo.us.auth0.com:8443",
+        "evil.example.com/.well-known",
+        "p2t demo.auth0.com",
+        "localhost",
+        "-bad.auth0.com",
+    ],
+    ids=["empty", "scheme", "trailing-slash", "port", "path", "space", "no-tld", "bad-label"],
+)
+def test_invalid_auth0_domain_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, invalid_domain: str
+) -> None:
+    """Guards that only a bare host name is accepted, so the derived URLs cannot be bent."""
+    monkeypatch.setenv("AUTH0_DOMAIN", invalid_domain)
+
+    with pytest.raises(ValidationError) as error:
+        Settings(_env_file=None)
+
+    assert error.value.errors()[0]["loc"] == ("auth0_domain",)
+    # the rejected value is never echoed (it would end up in startup logs)
+    if invalid_domain:
+        assert invalid_domain not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "invalid_audience",
+    ["", "   ", "https://api example", "a" * (MAX_AUTH0_AUDIENCE_LENGTH + 1)],
+    ids=["empty", "whitespace-only", "inner-space", "too-long"],
+)
+def test_invalid_auth0_audience_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, invalid_audience: str
+) -> None:
+    """Guards that blank, spaced or oversized audiences fail validation."""
+    monkeypatch.setenv("AUTH0_AUDIENCE", invalid_audience)
+
+    with pytest.raises(ValidationError) as error:
+        Settings(_env_file=None)
+
+    assert error.value.errors()[0]["loc"] == ("auth0_audience",)
+
+
+def test_missing_auth0_config_stops_app_startup(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Guards that create_app() refuses to build an app that could not verify tokens."""
+    monkeypatch.delenv("AUTH0_DOMAIN")
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(ValidationError):
+        create_app()
+
+
+def test_env_example_holds_valid_reviewer_tenant_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Guards that the checked-in .env.example (same values as the Compose defaults) validates."""
+    # environment variables win over a .env file, so let the file speak
+    monkeypatch.delenv("AUTH0_DOMAIN")
+    monkeypatch.delenv("AUTH0_AUDIENCE")
+    env_example = Path(__file__).resolve().parents[2] / ".env.example"
+
+    settings = Settings(_env_file=env_example, database_url=VALID_DATABASE_URL)
+
+    assert settings.auth0_issuer == "https://dev-mwbwrg14mkwp65gz.us.auth0.com/"
+    assert settings.auth0_audience == "https://p2t-user-management/api"

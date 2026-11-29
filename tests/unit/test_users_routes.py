@@ -27,6 +27,7 @@ from backend.models import User
 from backend.schemas import UserUpdate
 from backend.services import user_service
 from backend.settings import Settings
+from tests.support.tokens import admin_token, bearer, make_test_key_resolver
 
 AVERY = {"name": "Avery Brooks", "age": 31, "birth_state": "AZ"}
 # distinctive synthetic value; any appearance in a response is a leak
@@ -78,7 +79,7 @@ def fake_service(monkeypatch: pytest.MonkeyPatch) -> FakeUserService:
 @pytest.fixture
 def app(fake_service: FakeUserService) -> FastAPI:
     """App built from defaults, with no database session."""
-    application = create_app(Settings(_env_file=None))
+    application = create_app(Settings(_env_file=None), key_resolver=make_test_key_resolver())
     application.dependency_overrides[get_session] = _no_session
     return application
 
@@ -86,7 +87,7 @@ def app(fake_service: FakeUserService) -> FastAPI:
 @pytest.fixture
 def client(app: FastAPI) -> TestClient:
     """Test client for the app above."""
-    return TestClient(app)
+    return TestClient(app, headers=bearer(admin_token()))
 
 
 # --- list and filter --------------------------------------------------------------
@@ -240,9 +241,9 @@ def test_openapi_documents_every_users_route(client: TestClient) -> None:
     item = paths["/api/users/{user_id}"]
     assert set(collection) == {"get", "post"}
     assert set(item) == {"get", "put", "delete"}
-    assert set(collection["get"]["responses"]) == {"200", "422", "500", "503"}
-    assert set(item["put"]["responses"]) == {"200", "404", "422", "500", "503"}
-    assert set(item["delete"]["responses"]) == {"204", "404", "422", "500", "503"}
+    assert set(collection["get"]["responses"]) == {"200", "401", "403", "422", "500", "503"}
+    assert set(item["put"]["responses"]) == {"200", "401", "403", "404", "422", "500", "503"}
+    assert set(item["delete"]["responses"]) == {"204", "401", "403", "404", "422", "500", "503"}
     [parameter] = collection["get"]["parameters"]
     assert (parameter["name"], parameter["in"], parameter["required"]) == (
         "birth_state",
