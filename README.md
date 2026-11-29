@@ -27,7 +27,7 @@ values (not secrets) are Compose defaults, so no `.env` is needed:
 | ------- | ----- |
 | `AUTH0_DOMAIN` | `dev-mwbwrg14mkwp65gz.us.auth0.com` |
 | `AUTH0_AUDIENCE` | `https://p2t-user-management/api` |
-| Postman client ID (public PKCE client, no secret) | `mbp0J99JCLaux3ed6775j2Df9vL6cvBw` |
+| Postman client ID (public PKCE client, no secret) | `mbpOJ99JCLaux3ed6775j2Df9vL6cvBw` |
 
 To use another tenant, set both variables in the environment or an untracked
 `.env` (copy `.env.example`). An empty or invalid value stops the API at
