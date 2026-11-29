@@ -23,6 +23,7 @@
 #   5. an RS256-shaped token with an unknown key ID and a fake signature ->
 #      401 (keys fetched, kid unknown) or 503 (tenant unreachable); never 2xx
 #   6. /docs is public; /openapi.json declares the bearer scheme
+#   7. root HTML, its script and stylesheet, and the public runtime config
 #
 # Creates no records. Every curl call has a hard time limit, and the readiness
 # wait has a fixed number of attempts, so a broken stack fails the script
@@ -176,5 +177,42 @@ if ! grep -qF '"Auth0AccessToken":{"type":"http"' "$work_dir/body"; then
     exit 1
 fi
 echo "ok:   OpenAPI declares bearer security"
+
+# 7. Fetch the entry point and both referenced bundles from the actual runtime image.
+request GET /
+expect_status 200 "GET /"
+grep -qi 'text/html' "$work_dir/headers"
+grep -qF '<div id="root"></div>' "$work_dir/body"
+script_path="$(sed -nE 's@.*src="(/assets/[a-zA-Z0-9_-]+\.js)".*@\1@p' "$work_dir/body")"
+style_path="$(sed -nE 's@.*href="(/assets/[a-zA-Z0-9_-]+\.css)".*@\1@p' "$work_dir/body")"
+if [[ -z "$script_path" || -z "$style_path" ]]; then
+    echo "FAIL: root HTML must reference the compiled script and stylesheet" >&2
+    exit 1
+fi
+request GET "$script_path"
+expect_status 200 "GET compiled JavaScript"
+[[ "$(header content-type)" == *javascript* && -s "$work_dir/body" ]]
+request GET "$style_path"
+expect_status 200 "GET compiled stylesheet"
+[[ "$(header content-type)" == text/css* && -s "$work_dir/body" ]]
+request GET /ui-config.json
+expect_status 200 "GET /ui-config.json"
+[[ "$(header cache-control)" == *no-store* ]]
+python3 - "$work_dir/body" <<'CHECK_CONFIG'
+import json
+import os
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as body:
+    config = json.load(body)
+settings = {"domain": "AUTH0_DOMAIN", "audience": "AUTH0_AUDIENCE", "clientId": "AUTH0_SPA_CLIENT_ID"}
+if set(config) != set(settings):
+    sys.exit("FAIL: unexpected public configuration fields")
+for key, env in settings.items():
+    if not isinstance(config[key], str) or not config[key].strip():
+        sys.exit(f"FAIL: missing public {key}")
+    if env in os.environ and config[key] != os.environ[env]:
+        sys.exit(f"FAIL: public {key} differs from the supplied runtime setting")
+CHECK_CONFIG
 
 echo "smoke check passed"

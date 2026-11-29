@@ -7,6 +7,7 @@
 #
 # Jobs (independent, run in parallel):
 #   checks       Ruff lint + format check, unit tests (no services)
+#   frontend     locked React build, formatting and unit/browser checks
 #   integration  real-PostgreSQL integration suite via the Compose `test`
 #                profile (isolated p2t-test project, tmpfs database)
 #   smoke        builds the production image, starts the default Compose
@@ -77,6 +78,29 @@ jobs:
       - name: Unit tests
         run: uv run --locked pytest -m 'not integration'
 
+  frontend:
+    name: React build and browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm test
+      - run: npm run build
+      - run: npx --no-install playwright install --with-deps chromium
+      - run: npm run test:browser
+
   integration:
     name: Integration tests (PostgreSQL)
     runs-on: ubuntu-latest
@@ -113,6 +137,7 @@ jobs:
       # smoke never holds a real token, it only checks that access is refused
       AUTH0_DOMAIN: p2t-ci.invalid
       AUTH0_AUDIENCE: https://p2t-user-management.ci/api
+      AUTH0_SPA_CLIENT_ID: p2t-ci-browser
     steps:
       - uses: actions/checkout@v7
         with:

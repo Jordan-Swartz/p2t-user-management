@@ -1,5 +1,7 @@
 # React interface
 
+From the repository root run `docker compose up --build`, open [the directory](http://127.0.0.1:8000) and choose **Sign in** to use the configured reviewer tenant.
+
 Run these commands from this directory using Node 22.12 or newer.
 
 ```sh
