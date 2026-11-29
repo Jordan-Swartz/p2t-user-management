@@ -20,8 +20,10 @@
 # Steps:
 #   1. start db + api from IMAGE in a separate Compose project (p2t-verify),
 #      with an empty volume; --wait is bounded by WAIT_TIMEOUT
-#   2. image metadata: OCI revision label and CPU architecture
-#   3. running container: APP_REVISION, non-root UID 10001, no tests/ in /app
+#   2. the running API container: OCI revision label, APP_REVISION and CPU
+#      architecture (read from the container, so a multi-platform digest is
+#      checked for the platform that actually runs)
+#   3. non-root UID 10001 and no tests/ in /app
 #   4. scripts/smoke.sh (health, readiness, 401 on every protected route,
 #      forged token refused, docs, UI root and public config)
 #   5. always: print logs on failure, then remove containers and the volume
@@ -78,17 +80,22 @@ expect_equal() {
 "${compose[@]}" up --detach --wait --wait-timeout "$WAIT_TIMEOUT"
 
 # 2.
-expect_equal "$(docker image inspect --format \
-    '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE")" \
+container_id="$("${compose[@]}" ps -q api)"
+expect_equal "$(docker inspect --format \
+    '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$container_id")" \
     "$EXPECTED_REVISION" "image revision label"
+expect_equal "$("${compose[@]}" exec -T api printenv APP_REVISION)" \
+    "$EXPECTED_REVISION" "container APP_REVISION"
 if [[ -n "$PLATFORM" ]]; then
-    expect_equal "linux/$(docker image inspect --format '{{.Architecture}}' "$IMAGE")" \
-        "$PLATFORM" "image platform"
+    machine="$("${compose[@]}" exec -T api uname -m)"
+    case "$machine" in
+        x86_64) machine=amd64 ;;
+        aarch64) machine=arm64 ;;
+    esac
+    expect_equal "linux/$machine" "$PLATFORM" "container platform"
 fi
 
 # 3.
-expect_equal "$("${compose[@]}" exec -T api printenv APP_REVISION)" \
-    "$EXPECTED_REVISION" "container APP_REVISION"
 expect_equal "$("${compose[@]}" exec -T api id -u)" "10001" "container user ID"
 if "${compose[@]}" exec -T api test -e /app/tests; then
     echo "FAIL: the runtime image contains /app/tests" >&2

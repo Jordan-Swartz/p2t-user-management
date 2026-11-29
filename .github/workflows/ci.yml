@@ -4,6 +4,8 @@
 #
 # CI: runs the same commands as the README, on every pull request and every
 # push to main, so a green check means they pass on a clean checkout.
+# The release workflow (release.yml) also calls this file (workflow_call) to
+# re-run every job on the exact commit it is about to publish.
 #
 # Jobs (independent, run in parallel):
 #   checks       Ruff lint + format check, unit tests (no services)
@@ -29,14 +31,17 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_call:
 
 # least privilege: the jobs only need to read the repository
 permissions:
   contents: read
 
-# a newer push to the same branch or PR cancels the run it replaces
+# a newer push to the same branch or PR cancels the run it replaces; the
+# workflow name keeps a release's checks (called as "Release") apart from the
+# push run on main, so neither cancels the other
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
