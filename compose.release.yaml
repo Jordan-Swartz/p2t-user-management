@@ -1,0 +1,28 @@
+# -----------------------------------------------------------------------------
+# compose.release.yaml
+# -----------------------------------------------------------------------------
+#
+# Override for compose.yaml that runs a prebuilt API image (for example the
+# published GHCR release) instead of building it from this checkout:
+#
+#   P2T_IMAGE=ghcr.io/jordan-swartz/p2t-user-management@sha256:<digest> \
+#     docker compose -f compose.yaml -f compose.release.yaml up
+#
+# Everything else comes from compose.yaml unchanged: the db service and its
+# pgdata volume, the public reviewer Auth0 defaults, loopback-only port 8000,
+# health checks and migration-before-start. `docker compose up --build` on
+# compose.yaml alone still builds from source.
+#
+#   P2T_IMAGE    image reference to run; pin a digest (@sha256:...) so the
+#                exact image the release workflow verified is the one that
+#                runs. The release run summary prints the reference.
+#   build        removed (!reset), so Compose never rebuilds the image locally
+#   pull_policy  missing: pull once, then reuse the local copy; a digest
+#                reference cannot change, so this never runs stale code
+# -----------------------------------------------------------------------------
+
+services:
+  api:
+    image: ${P2T_IMAGE:?set P2T_IMAGE to the image reference from the release summary, e.g. ghcr.io/jordan-swartz/p2t-user-management@sha256:...}
+    build: !reset null
+    pull_policy: missing
