@@ -9,8 +9,10 @@
 #   api  this repo's image; waits for db to pass a TCP health probe, runs the
 #        migrations, then serves on http://127.0.0.1:8000 (host loopback only)
 #        Every /api/users route needs an Auth0 access token. AUTH0_DOMAIN and
-#        AUTH0_AUDIENCE (public values, not secrets) must be set, or the API
-#        refuses to start: there is no unauthenticated mode.
+#        AUTH0_AUDIENCE default to the project's reviewer tenant (public
+#        values, not secrets); override both to use another tenant. Setting
+#        either to an empty or invalid value stops the API at startup: there
+#        is no unauthenticated mode.
 #
 # Start-up order:
 #   1. db starts; its healthcheck runs pg_isready over TCP (-h 127.0.0.1),
@@ -65,9 +67,10 @@ services:
     environment:
       APP_NAME: ${APP_NAME:-P2T User Management API}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-p2t}:${POSTGRES_PASSWORD:-p2t-local-dev-only}@db:5432/${POSTGRES_DB:-p2t}
-      # Auth0 tenant host name and API identifier (public); empty -> startup fails
-      AUTH0_DOMAIN: ${AUTH0_DOMAIN:-}
-      AUTH0_AUDIENCE: ${AUTH0_AUDIENCE:-}
+      # Auth0 tenant host name and API identifier: public reviewer defaults,
+      # overridable from the environment or .env (empty -> startup fails)
+      AUTH0_DOMAIN: ${AUTH0_DOMAIN-dev-mwbwrg14mkwp65gz.us.auth0.com}
+      AUTH0_AUDIENCE: ${AUTH0_AUDIENCE-https://p2t-user-management/api}
     depends_on:
       db:
         condition: service_healthy

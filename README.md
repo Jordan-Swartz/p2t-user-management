@@ -16,14 +16,22 @@ in a later stage. Use synthetic data only.
 
 ## Run with Docker Compose
 
-The API needs two public Auth0 values (not secrets): the tenant domain and the
-API identifier (audience). Without them the API container refuses to start.
-Put them in an untracked `.env` (copy `.env.example`) or export them:
-
 ```bash
-cp .env.example .env        # then set AUTH0_DOMAIN and AUTH0_AUDIENCE
 docker compose up --build
 ```
+
+The API verifies tokens issued by the project's Auth0 tenant. Its two public
+values (not secrets) are Compose defaults, so no `.env` is needed:
+
+| Setting | Value |
+| ------- | ----- |
+| `AUTH0_DOMAIN` | `dev-mwbwrg14mkwp65gz.us.auth0.com` |
+| `AUTH0_AUDIENCE` | `https://p2t-user-management/api` |
+| Postman client ID (public PKCE client, no secret) | `mbp0J99JCLaux3ed6775j2Df9vL6cvBw` |
+
+To use another tenant, set both variables in the environment or an untracked
+`.env` (copy `.env.example`). An empty or invalid value stops the API at
+startup; there is no unauthenticated mode.
 
 This starts two containers: `db` (PostgreSQL 17, data in the named volume
 `pgdata`, port not published to the host) and `api`. The API container waits
@@ -99,11 +107,13 @@ the exception types and code locations.
 ### Getting an access token
 
 Postman (recommended for reviewers): import
-`postman/user-management.postman_collection.json`, set the collection variables
-`auth0Domain`, `auth0Audience` and `auth0PostmanClientId`, open the collection's
+`postman/user-management.postman_collection.json` (its `auth0Domain`,
+`auth0Audience` and `auth0PostmanClientId` variables are preset to the values
+above), open the collection's
 **Authorization** tab (OAuth 2.0, Authorization Code with PKCE, S256,
 *Authorize using browser*, audience sent with the authorization request), click
-**Get New Access Token**, sign in with the account you were given, then
+**Get New Access Token**, sign in on the Auth0 page with the reviewer account
+you were given (shared privately), then
 **Use Token**. Every request inherits it; **Create user** saves the new ID for
 the requests after it. When the token expires the API answers 401: get a new
 one. Do not export or share the collection with a token in it.
@@ -173,7 +183,7 @@ The API needs a PostgreSQL 17 database and the Auth0 values. Point
 
 ```bash
 export DATABASE_URL='postgresql+psycopg://USER:PASSWORD@127.0.0.1:5432/DBNAME'
-export AUTH0_DOMAIN='your-tenant.us.auth0.com' AUTH0_AUDIENCE='https://your-api-identifier'
+export AUTH0_DOMAIN='dev-mwbwrg14mkwp65gz.us.auth0.com' AUTH0_AUDIENCE='https://p2t-user-management/api'
 uv run --locked alembic upgrade head
 uv run --locked uvicorn --factory backend.main:create_app
 ```
@@ -196,8 +206,8 @@ in the repository root. Invalid values stop the app at startup.
 | -------------- | ------------------------- | ------------------------------ |
 | `APP_NAME`     | `P2T User Management API` | API title in the OpenAPI docs (1 to 100 characters) |
 | `DATABASE_URL` | none (required)           | SQLAlchemy URL, must use `postgresql+psycopg://` and name a database |
-| `AUTH0_DOMAIN` | none (required)           | Auth0 tenant (or custom domain) host name only, e.g. `your-tenant.us.auth0.com`; the issuer `https://<domain>/` and JWKS URL are derived from it |
-| `AUTH0_AUDIENCE` | none (required)         | Identifier of the Auth0 API the tokens must be issued for |
+| `AUTH0_DOMAIN` | none (required; Compose supplies the reviewer tenant) | Auth0 tenant (or custom domain) host name only; the issuer `https://<domain>/` and JWKS URL are derived from it |
+| `AUTH0_AUDIENCE` | none (required; Compose supplies the reviewer API) | Identifier of the Auth0 API the tokens must be issued for |
 
 Migrations (`alembic upgrade head`) read the same settings, so they need the
 Auth0 values too.

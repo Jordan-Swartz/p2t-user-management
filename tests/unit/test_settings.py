@@ -243,3 +243,16 @@ def test_missing_auth0_config_stops_app_startup(
 
     with pytest.raises(ValidationError):
         create_app()
+
+
+def test_env_example_holds_valid_reviewer_tenant_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Guards that the checked-in .env.example (same values as the Compose defaults) validates."""
+    # environment variables win over a .env file, so let the file speak
+    monkeypatch.delenv("AUTH0_DOMAIN")
+    monkeypatch.delenv("AUTH0_AUDIENCE")
+    env_example = Path(__file__).resolve().parents[2] / ".env.example"
+
+    settings = Settings(_env_file=env_example, database_url=VALID_DATABASE_URL)
+
+    assert settings.auth0_issuer == "https://dev-mwbwrg14mkwp65gz.us.auth0.com/"
+    assert settings.auth0_audience == "https://p2t-user-management/api"

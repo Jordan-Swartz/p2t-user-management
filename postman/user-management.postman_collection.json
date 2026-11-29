@@ -2,7 +2,7 @@
   "info": {
     "name": "P2T User Management API",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "Every /api/users request inherits the collection's OAuth 2.0 settings (Authorization Code with PKCE, S256, browser sign-in through Auth0 Universal Login, audience = the API identifier).\n\n1. Set the collection variables auth0Domain, auth0Audience and auth0PostmanClientId (public values, no client secret).\n2. Collection > Authorization > Get New Access Token, sign in with the supplied reviewer account, then Use Token.\n3. Send the requests in order (Create saves userId).\n\nA Viewer account can list, filter and get; create, replace and delete return 403. When the token expires the API answers 401: get a new token. Do not export or share the collection with a token in it."
+    "description": "Every /api/users request inherits the collection's OAuth 2.0 settings (Authorization Code with PKCE, S256, browser sign-in through Auth0 Universal Login, audience = the API identifier).\n\n1. The collection variables auth0Domain, auth0Audience and auth0PostmanClientId are preset to the reviewer tenant (public values; there is no client secret). Change them only to use another tenant.\n2. Collection > Authorization > Get New Access Token, sign in with the supplied reviewer account, then Use Token.\n3. Send the requests in order (Create saves userId).\n\nA Viewer account can list, filter and get; create, replace and delete return 403. When the token expires the API answers 401: get a new token. Do not export or share the collection with a token in it."
   },
   "auth": {
     "type": "oauth2",
@@ -361,17 +361,17 @@
     },
     {
       "key": "auth0Domain",
-      "value": "YOUR_TENANT.us.auth0.com",
+      "value": "dev-mwbwrg14mkwp65gz.us.auth0.com",
       "type": "string"
     },
     {
       "key": "auth0Audience",
-      "value": "https://YOUR_API_IDENTIFIER",
+      "value": "https://p2t-user-management/api",
       "type": "string"
     },
     {
       "key": "auth0PostmanClientId",
-      "value": "YOUR_POSTMAN_CLIENT_ID",
+      "value": "mbp0J99JCLaux3ed6775j2Df9vL6cvBw",
       "type": "string"
     },
     {
