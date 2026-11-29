@@ -1,0 +1,258 @@
+# -----------------------------------------------------------------------------
+# .github/workflows/release.yml
+# -----------------------------------------------------------------------------
+#
+# Release: publish the API image to GHCR from the default branch, on demand.
+#
+# Manual run (Actions > Release > Run workflow, branch main):
+#   1. default-branch-only  fails the run if it was started on another branch
+#   2. checks               the whole CI workflow (ci.yml) on this exact commit:
+#                           lint, unit, frontend, PostgreSQL integration and
+#                           production-image smoke; nothing publishes unless
+#                           every job passes
+#   3. publish              builds linux/amd64 + linux/arm64 from the same
+#                           commit and pushes ghcr.io/<owner>/<repo>:sha-<SHA>;
+#                           records the image digest in the run summary. The
+#                           only job with packages:write
+#   4. verify-published     pulls that digest (no rebuild) once per platform
+#                           and runs scripts/verify-image.sh against a fresh
+#                           database with the public reviewer Auth0 settings:
+#                           revision, platform, non-root, health, readiness,
+#                           UI, 401 without a valid token
+#
+# Pull request run (only when image-related files change): builds each
+# platform locally and runs the same verify-image.sh on the candidate image.
+# Nothing is pushed and no package permission is granted.
+#
+# Live sign-in and protected CRUD with real Auth0 tokens stay a human check
+# (Jordan Gate); no token or reviewer credential is ever used here.
+#
+# Images are tagged by commit and identified by digest; there is no `latest`
+# tag, so a running deployment never changes underneath its reference.
+# -----------------------------------------------------------------------------
+
+name: Release
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - compose.yaml
+      - compose.release.yaml
+      - docker/**
+      - scripts/**
+      - pyproject.toml
+      - uv.lock
+      - frontend/package.json
+      - frontend/package-lock.json
+      - .github/workflows/release.yml
+
+# least privilege by default; publish alone adds packages:write
+permissions:
+  contents: read
+
+# one release at a time and never cancelled midway; a newer push to a pull
+# request cancels its older candidate build
+concurrency:
+  group: release-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE_PLATFORMS: linux/amd64,linux/arm64
+
+jobs:
+  default-branch-only:
+    name: Refuse releases from other branches
+    if: github.event_name == 'workflow_dispatch' && github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: |
+          echo "::error::Releases run only from the default branch (got ${GITHUB_REF})."
+          exit 1
+
+  checks:
+    name: Required checks
+    if: github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    name: Build and publish multi-platform image
+    needs: checks
+    runs-on: ubuntu-latest
+    # emulated arm64 build included
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.push.outputs.image }}
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      # 1. the same commit the checks just passed (github.sha is fixed for the run)
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # 2. QEMU + BuildKit builder for amd64 and arm64
+      - name: Set up multi-platform builder
+        run: scripts/setup-multiarch-builder.sh
+
+      # 3. short-lived GITHUB_TOKEN; removed again in the last step
+      - name: Log in to GHCR
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      # 4. build and push; the registry's digest identifies exactly this image
+      - name: Build and push
+        id: push
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker buildx build \
+            --platform "$IMAGE_PLATFORMS" \
+            --target runtime \
+            --build-arg APP_REVISION="$GITHUB_SHA" \
+            --annotation "index:org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --annotation "index:org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --annotation "index:org.opencontainers.image.description=P2T user-records API and React interface (Auth0 required)" \
+            --provenance=false \
+            --tag "${image}:sha-${GITHUB_SHA}" \
+            --metadata-file build-metadata.json \
+            --push \
+            .
+          digest="$(jq -r '."containerimage.digest"' build-metadata.json)"
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Build did not report an image digest."
+            exit 1
+          fi
+          echo "image=${image}" >> "$GITHUB_OUTPUT"
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+
+      # 5. what the registry now serves, plus the reviewer command
+      - name: Record the release
+        env:
+          IMAGE: ${{ steps.push.outputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          docker buildx imagetools inspect "${IMAGE}@${DIGEST}" | tee manifest.txt
+          {
+            echo "## Published image"
+            echo ""
+            echo "| Field | Value |"
+            echo "| ----- | ----- |"
+            echo "| Commit | \`${GITHUB_SHA}\` |"
+            echo "| Tag | \`${IMAGE}:sha-${GITHUB_SHA}\` |"
+            echo "| Digest | \`${DIGEST}\` |"
+            echo "| Platforms | ${IMAGE_PLATFORMS} |"
+            echo ""
+            echo "Run it without rebuilding (from a checkout of this repository):"
+            echo ""
+            echo '```bash'
+            echo "P2T_IMAGE=${IMAGE}@${DIGEST} \\"
+            echo "  docker compose -f compose.yaml -f compose.release.yaml up"
+            echo '```'
+            echo ""
+            echo '```text'
+            cat manifest.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # 6.
+      - name: Log out of GHCR
+        if: always()
+        run: docker logout ghcr.io
+
+  verify-published:
+    name: Verify published digest (${{ matrix.platform }})
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # pulls still work while the package is private (before it is made public)
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux/amd64, linux/arm64]
+    steps:
+      # 1. compose files and scripts only; the image itself is pulled, not built
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # 2. arm64 runs under QEMU on the amd64 runner
+      - name: Set up QEMU
+        if: matrix.platform != 'linux/amd64'
+        run: scripts/setup-multiarch-builder.sh
+
+      # 3.
+      - name: Log in to GHCR (read-only)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      # 4. pull by digest, start with a disposable database, smoke it
+      - name: Verify the published image
+        env:
+          IMAGE_REF: ${{ needs.publish.outputs.image }}@${{ needs.publish.outputs.digest }}
+          PLATFORM: ${{ matrix.platform }}
+        run: scripts/verify-image.sh "$IMAGE_REF" "$GITHUB_SHA" "$PLATFORM"
+
+      # 5.
+      - name: Log out of GHCR
+        if: always()
+        run: docker logout ghcr.io
+
+      # 6. informational: anonymous pulls work only once the package is public
+      - name: Check anonymous access
+        if: matrix.platform == 'linux/amd64'
+        env:
+          IMAGE_REF: ${{ needs.publish.outputs.image }}@${{ needs.publish.outputs.digest }}
+        run: |
+          if docker buildx imagetools inspect "$IMAGE_REF" >/dev/null 2>&1; then
+            echo "Anonymous pull: available (package is public)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Anonymous pull: not yet available. Make the GHCR package public (see docs/deployment.md)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  verify-candidate:
+    name: Build and verify candidate image (${{ matrix.platform }})
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux/amd64, linux/arm64]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # 1. same builder as publish, so the arm64 build path is proven pre-merge
+      - name: Set up multi-platform builder
+        run: scripts/setup-multiarch-builder.sh
+
+      # 2. build this platform into the local Docker image store (no push)
+      - name: Build the candidate image
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          docker buildx build \
+            --platform "$PLATFORM" \
+            --target runtime \
+            --build-arg APP_REVISION="$GITHUB_SHA" \
+            --provenance=false \
+            --tag "p2t-candidate:${PLATFORM#linux/}" \
+            --load \
+            .
+
+      # 3. the same checks verify-published runs on the real digest
+      - name: Verify the candidate image
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: scripts/verify-image.sh "p2t-candidate:${PLATFORM#linux/}" "$GITHUB_SHA" "$PLATFORM"

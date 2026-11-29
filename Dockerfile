@@ -14,6 +14,17 @@
 #   runtime    slim Python image with only the venv, the app code and
 #              migrations; runs as an unprivileged user (default build target)
 #
+# Multi-platform (release workflow, linux/amd64 + linux/arm64):
+#   The frontend stage always runs on the builder's own platform: its output
+#   is plain HTML/JS/CSS, so it never needs emulation. Only the Python stages
+#   are built per target platform.
+#
+# Build revision:
+#   APP_REVISION (the Git commit SHA in releases, "unknown" for local builds)
+#   becomes the OCI revision label and the APP_REVISION environment variable,
+#   so `docker image inspect` and the running container both report which
+#   commit the image was built from. It is a public commit ID, never a secret.
+#
 # Container start (docker/entrypoint.sh):
 #   1. alembic upgrade head   (a failed migration exits non-zero: no API starts)
 #   2. exec uvicorn on 0.0.0.0:8000 inside the container
@@ -23,7 +34,7 @@
 # same interpreter line as .python-version
 ARG PYTHON_IMAGE=python:3.12-slim
 
-FROM node:24-bookworm-slim AS frontend
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS frontend
 WORKDIR /ui
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -89,6 +100,14 @@ COPY alembic.ini ./
 COPY migrations ./migrations
 COPY backend ./backend
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
+
+# declared last so a new revision only rebuilds these metadata layers
+ARG APP_REVISION=unknown
+LABEL org.opencontainers.image.title="p2t-user-management" \
+      org.opencontainers.image.description="P2T user-records API and React interface (Auth0 required)" \
+      org.opencontainers.image.source="https://github.com/Jordan-Swartz/p2t-user-management" \
+      org.opencontainers.image.revision="${APP_REVISION}"
+ENV APP_REVISION=${APP_REVISION}
 
 # files stay root-owned, so the app user can read but not modify them
 USER app
