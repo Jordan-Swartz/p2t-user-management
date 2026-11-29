@@ -1,4 +1,4 @@
-/* Proportions follow the 1728-wide desktop frames. Controls retain touch-sized targets below desktop. */
+/* Proportions follow the 1728-wide desktop frames, scaled down so panels sit inside laptop viewports. Controls retain touch-sized targets below desktop. */
 @font-face {
   font-family: Inter;
   font-style: normal;
@@ -10,7 +10,7 @@
 :root {
   color-scheme: dark;
   font:
-    clamp(16px, 1.39vw, 24px)/1.4 Inter,
+    clamp(16px, 1.2vw, 20px)/1.4 Inter,
     system-ui,
     sans-serif;
   color: #f6faff;
@@ -120,8 +120,8 @@ dialog p {
   position: relative;
   top: -0.42rem;
   width: min(46%, 33rem);
-  min-height: 37rem;
-  padding: 6.1rem 2rem 3rem;
+  min-height: 31rem;
+  padding: 4.6rem 2rem 2.4rem;
   text-align: center;
 }
 .monogram {
