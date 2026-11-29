@@ -34,6 +34,7 @@ async function start() {
         domain={domain}
         clientId={clientId}
         cacheLocation="memory"
+        useRefreshTokens={false}
         authorizationParams={{
           audience,
           redirect_uri: window.location.origin,

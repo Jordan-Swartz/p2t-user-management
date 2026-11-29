@@ -16,7 +16,7 @@ export function App() {
     logout,
   } = useAuth0();
   const [access, setAccess] = useState(null);
-  const [redirectError, setRedirectError] = useState(false);
+  const [failedAction, setFailedAction] = useState(null);
   const api = useMemo(
     () => createUsersApi(getAccessTokenSilently),
     [getAccessTokenSilently],
@@ -39,19 +39,40 @@ export function App() {
     };
   }, [subject, isAuthenticated, getAccessTokenSilently]);
 
-  const signIn = () => loginWithRedirect().catch(() => setRedirectError(true));
+  useEffect(() => {
+    // The SDK cleans up successful callbacks via onRedirectCallback. It reports
+    // canceled or failed callbacks through error before that hook runs.
+    const params = new URLSearchParams(window.location.search);
+    if (
+      error &&
+      params.has("state") &&
+      (params.has("code") || params.has("error"))
+    ) {
+      window.history.replaceState({}, document.title, "/");
+    }
+  }, [error]);
+
+  const signIn = () =>
+    loginWithRedirect().catch(() => setFailedAction("login"));
   const logOut = () =>
     logout({ logoutParams: { returnTo: window.location.origin } }).catch(() =>
-      setRedirectError(true),
+      setFailedAction("logout"),
     );
-  if (error || redirectError)
+  if (error || failedAction) {
+    const loggingOut = failedAction === "logout";
     return (
       <SignIn
         error
-        message="Could not complete sign-in or sign-out. Try again."
-        onAction={signIn}
+        message={
+          loggingOut
+            ? "Could not sign out. Try again."
+            : "Could not complete sign-in. Try again."
+        }
+        action={loggingOut ? "Try signing out again" : "Sign in again"}
+        onAction={loggingOut ? logOut : signIn}
       />
     );
+  }
   if (isLoading) return <SignIn message="Checking your session…" />;
   if (!isAuthenticated) return <SignIn onAction={signIn} />;
   if (!access || access.subject !== subject)

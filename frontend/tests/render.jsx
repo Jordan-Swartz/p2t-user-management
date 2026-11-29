@@ -1,21 +1,32 @@
-// Imported by Playwright's intercepted HTML only. No test entry is in the production bundle.
+// Playwright supplies synthetic SDK state here. All directory requests are intercepted.
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { Directory } from "../src/Directory.jsx";
-import { SignIn } from "../src/SignIn.jsx";
-import { createUsersApi } from "../src/users-api.js";
+import { Auth0Context } from "@auth0/auth0-react";
+import { App } from "../src/App.jsx";
 import "../src/styles.css";
 
 export function renderFixture(permissions) {
   const root = createRoot(document.getElementById("root"));
-  const signIn = () => root.render(<SignIn onAction={() => {}} />);
-  if (!permissions) return signIn();
-  root.render(
-    <Directory
-      permissions={new Set(permissions)}
-      api={createUsersApi(() => "fixture")}
-      onLogOut={signIn}
-      onSignIn={signIn}
-    />,
-  );
+  const marker =
+    "fixture." + btoa(JSON.stringify({ permissions })) + ".fixture";
+  const render = (authenticated) =>
+    root.render(
+      <Auth0Context.Provider
+        value={{
+          isLoading: false,
+          isAuthenticated: authenticated,
+          user: authenticated ? { sub: "fixture-user" } : undefined,
+          getAccessTokenSilently: async () => marker,
+          loginWithRedirect: async () => {},
+          logout: async ({ logoutParams }) => {
+            if (logoutParams.returnTo !== window.location.origin)
+              throw new Error("Unexpected logout origin");
+            render(false);
+          },
+        }}
+      >
+        <App />
+      </Auth0Context.Provider>,
+    );
+  render(Boolean(permissions));
 }

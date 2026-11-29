@@ -17,7 +17,9 @@ async function openDirectory(page, permissions = admin) {
   await page.route("**/api/users**", async (route) => {
     const req = route.request();
     const method = req.method();
-    expect(req.headers().authorization).toBe("Bearer fixture");
+    expect(req.headers().authorization).toBe(
+      "Bearer fixture." + btoa(JSON.stringify({ permissions })) + ".fixture",
+    );
     const url = new URL(req.url());
     const id = Number(url.pathname.split("/").pop());
     if (method === "GET") {
@@ -276,4 +278,48 @@ test("birth-state menus fit their fields and scroll through all states", async (
         await modal.getByRole("button", { name: "Cancel" }).click();
     }
   }
+});
+
+test("a denied login cleans the callback URL and offers sign-in again", async ({
+  page,
+}) => {
+  let apiCalls = 0;
+  await page.route("**/api/users**", (route) => {
+    apiCalls++;
+    return route.abort();
+  });
+  await page.route("**/ui-config.json", (route) =>
+    route.fulfill({
+      json: {
+        domain: "tenant.example.invalid",
+        clientId: "test-client",
+        audience: "https://example.invalid/api",
+      },
+    }),
+  );
+  await page.goto("/?error=access_denied&state=synthetic");
+  await expect(page.getByRole("alert")).toHaveText(
+    "Could not complete sign-in. Try again.",
+  );
+  await expect(
+    page.getByRole("button", { name: "Sign in again" }),
+  ).toBeVisible();
+  expect(new URL(page.url()).search).toBe("");
+  expect(apiCalls).toBe(0);
+});
+
+test("an authenticated account without read access can only log out", async ({
+  page,
+}) => {
+  const requestUrls = [];
+  page.on("request", (req) => {
+    if (req.url().includes("/api/users")) requestUrls.push(req.url());
+  });
+  await openDirectory(page, []);
+  await expect(page.getByRole("alert")).toHaveText(
+    "This account cannot view user records.",
+  );
+  await page.getByRole("button", { name: "Log out" }).click();
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  expect(requestUrls).toEqual([]);
 });
