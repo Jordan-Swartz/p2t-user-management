@@ -28,6 +28,8 @@ dependencies = [
     # PostgreSQL driver; the binary wheel bundles libpq, so no system packages are needed
     "psycopg[binary]>=3.3.9",
     "pydantic-settings>=2.16.3",
+    # Auth0 access-token verification (RS256 via cryptography, JWKS fetch)
+    "pyjwt[crypto]>=2.15.1",
     # ORM and connection pool (sync API: endpoints run in FastAPI's threadpool)
     "sqlalchemy>=2.1.9",
     "uvicorn>=0.54.0",

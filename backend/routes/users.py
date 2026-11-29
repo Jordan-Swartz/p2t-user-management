@@ -2,21 +2,30 @@
 backend/routes/users.py
 -----------------------
 
-HTTP layer for /api/users. Thin by design: FastAPI validates the path and body
+HTTP layer for /api/users. Thin by design: every route first requires an
+Auth0 permission (backend/auth.py), FastAPI validates the path and body
 (backend/schemas.py), the user service does the work and owns the transaction
 (backend/services/user_service.py), and errors are mapped centrally
 (backend/errors.py, backend/middleware.py).
 
-Endpoints in this stage (pre-authentication, local development only):
-  POST   /api/users                 201 + Location header + created record
-  GET    /api/users                 200 + array ordered by ID ([] when empty)
-  GET    /api/users?birth_state=AZ  200 + only users born in that state
-  GET    /api/users/{id}            200 + record, or 404
-  PUT    /api/users/{id}            200 + replaced record (same ID), or 404
-  DELETE /api/users/{id}            204 + empty body, or 404 (also on repeat)
+Endpoints and the permission each requires:
+  POST   /api/users                 write:users   201 + Location + created record
+  GET    /api/users                 read:users    200 + array ordered by ID ([] when empty)
+  GET    /api/users?birth_state=AZ  read:users    200 + only users born in that state
+  GET    /api/users/{id}            read:users    200 + record, or 404
+  PUT    /api/users/{id}            write:users   200 + replaced record (same ID), or 404
+  DELETE /api/users/{id}            delete:users  204 + empty body, or 404 (also on repeat)
 
-Invalid bodies, IDs and filter values are 422; an unreachable database is
-503 and any other unexpected failure 500 (see backend/errors.py).
+Viewer role = read:users; Administrator role = all three (set in Auth0).
+No/invalid token is 401 and a valid token without the permission 403; the
+permission dependency sits in each decorator's `dependencies`, so it runs
+before the database session is opened. One exception to "auth first":
+a body that is not valid JSON is rejected (422) while the request is read,
+before any dependency runs; it never reaches the service.
+
+Invalid bodies, IDs and filter values are 422; an unreachable database or
+Auth0 key endpoint is 503 and any other unexpected failure 500
+(see backend/errors.py).
 
 Endpoints are plain `def`: SQLAlchemy here is synchronous, so FastAPI runs
 them in its threadpool instead of blocking the event loop.
@@ -27,6 +36,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Query, Response, status
 from sqlalchemy.orm import Session
 
+from backend.auth import DELETE_USERS, READ_USERS, WRITE_USERS, require_permission
 from backend.db import get_session
 from backend.errors import ErrorResponse, ValidationErrorResponse
 from backend.schemas import StateCode, UserCreate, UserRead, UserUpdate
@@ -48,10 +58,23 @@ BirthStateFilter = Annotated[
 ]
 SessionDep = Annotated[Session, Depends(get_session)]
 
+# one explicit permission check per route (see the table above)
+CAN_READ = [Depends(require_permission(READ_USERS))]
+CAN_WRITE = [Depends(require_permission(WRITE_USERS))]
+CAN_DELETE = [Depends(require_permission(DELETE_USERS))]
+
 # shared OpenAPI documentation for the error bodies these routes can return
 VALIDATION_ERROR = {status.HTTP_422_UNPROCESSABLE_CONTENT: {"model": ValidationErrorResponse}}
+ACCESS_ERROR = {
+    status.HTTP_401_UNAUTHORIZED: {
+        "model": ErrorResponse,
+        "description": "Missing or invalid token",
+    },
+    status.HTTP_403_FORBIDDEN: {"model": ErrorResponse, "description": "Permission missing"},
+}
 NOT_FOUND = {status.HTTP_404_NOT_FOUND: {"model": ErrorResponse}}
-# every route touches the database, so each can also answer 503 when it is unreachable
+# every route touches the database and may need Auth0's signing keys, so each
+# can also answer 503 when either is unreachable
 SERVER_ERROR = {
     status.HTTP_500_INTERNAL_SERVER_ERROR: {"model": ErrorResponse},
     status.HTTP_503_SERVICE_UNAVAILABLE: {"model": ErrorResponse},
@@ -62,7 +85,8 @@ SERVER_ERROR = {
     "",
     status_code=status.HTTP_201_CREATED,
     summary="Create a user",
-    responses={**VALIDATION_ERROR, **SERVER_ERROR},
+    dependencies=CAN_WRITE,
+    responses={**ACCESS_ERROR, **VALIDATION_ERROR, **SERVER_ERROR},
 )
 def create_user(payload: UserCreate, session: SessionDep, response: Response) -> UserRead:
     """Create a user record and point the Location header at it."""
@@ -74,7 +98,8 @@ def create_user(payload: UserCreate, session: SessionDep, response: Response) ->
 @router.get(
     "/{user_id}",
     summary="Retrieve a user by ID",
-    responses={**NOT_FOUND, **VALIDATION_ERROR, **SERVER_ERROR},
+    dependencies=CAN_READ,
+    responses={**ACCESS_ERROR, **NOT_FOUND, **VALIDATION_ERROR, **SERVER_ERROR},
 )
 def get_user(user_id: UserId, session: SessionDep) -> UserRead:
     """Return one user record, or 404 if the ID does not exist."""
@@ -84,7 +109,8 @@ def get_user(user_id: UserId, session: SessionDep) -> UserRead:
 @router.get(
     "",
     summary="Retrieve all users, optionally filtered by birth state",
-    responses={**VALIDATION_ERROR, **SERVER_ERROR},
+    dependencies=CAN_READ,
+    responses={**ACCESS_ERROR, **VALIDATION_ERROR, **SERVER_ERROR},
 )
 def list_users(session: SessionDep, birth_state: BirthStateFilter = None) -> list[UserRead]:
     """Return users ordered by ID; birth_state narrows the list, no match gives []."""
@@ -95,7 +121,8 @@ def list_users(session: SessionDep, birth_state: BirthStateFilter = None) -> lis
 @router.put(
     "/{user_id}",
     summary="Replace a user",
-    responses={**NOT_FOUND, **VALIDATION_ERROR, **SERVER_ERROR},
+    dependencies=CAN_WRITE,
+    responses={**ACCESS_ERROR, **NOT_FOUND, **VALIDATION_ERROR, **SERVER_ERROR},
 )
 def replace_user(user_id: UserId, payload: UserUpdate, session: SessionDep) -> UserRead:
     """Replace every writable field of an existing user; the ID stays the same."""
@@ -106,7 +133,8 @@ def replace_user(user_id: UserId, payload: UserUpdate, session: SessionDep) -> U
     "/{user_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete a user",
-    responses={**NOT_FOUND, **VALIDATION_ERROR, **SERVER_ERROR},
+    dependencies=CAN_DELETE,
+    responses={**ACCESS_ERROR, **NOT_FOUND, **VALIDATION_ERROR, **SERVER_ERROR},
 )
 def delete_user(user_id: UserId, session: SessionDep) -> Response:
     """Delete a user and return 204 with an empty body, or 404 if it does not exist."""
