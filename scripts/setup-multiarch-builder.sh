@@ -20,10 +20,10 @@ set -euo pipefail
 
 # 1.
 sudo apt-get update -qq
+apt-cache search --names-only '^qemu-user' || true
 installed=""
 for package in qemu-user-binfmt qemu-user-static; do
-    if apt-cache policy "$package" | grep -qE '^ *Candidate: *[^( ]'; then
-        sudo apt-get install -y -qq "$package" >/dev/null
+    if sudo apt-get install -y -qq --no-install-recommends "$package" >/dev/null; then
         installed="$package"
         break
     fi
