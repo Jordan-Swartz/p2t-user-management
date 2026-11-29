@@ -11,3 +11,9 @@
 # only the `test` stage copies tests/; the runtime stage never does
 !tests/
 **/__pycache__
+# Explicit UI inputs keep local settings, dependencies and browser fixtures outside the image.
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/index.html
+!frontend/src/
+!frontend/public/

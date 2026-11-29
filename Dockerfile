@@ -6,6 +6,7 @@
 # the integration-test runner.
 #
 # Stages:
+#   frontend   compile the React app without tenant settings or credentials
 #   deps       install the locked runtime dependencies into /app/.venv with uv
 #   test-deps  deps + the dev group (pytest, HTTP test client)
 #   test       integration-test runner used by the Compose `test` profile;
@@ -21,6 +22,15 @@
 
 # same interpreter line as .python-version
 ARG PYTHON_IMAGE=python:3.12-slim
+
+FROM node:24-bookworm-slim AS frontend
+WORKDIR /ui
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/index.html ./
+COPY frontend/src ./src
+COPY frontend/public ./public
+RUN npm run build
 
 # --- deps: locked dependency install ----------------------------------------
 FROM ${PYTHON_IMAGE} AS deps
@@ -73,6 +83,7 @@ RUN groupadd --system --gid 10001 app \
     && useradd --system --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app
 
 WORKDIR /app
+COPY --from=frontend /ui/dist /app/frontend/dist
 COPY --from=deps /app/.venv /app/.venv
 COPY alembic.ini ./
 COPY migrations ./migrations

@@ -71,6 +71,7 @@ services:
       # overridable from the environment or .env (empty -> startup fails)
       AUTH0_DOMAIN: ${AUTH0_DOMAIN-dev-mwbwrg14mkwp65gz.us.auth0.com}
       AUTH0_AUDIENCE: ${AUTH0_AUDIENCE-https://p2t-user-management/api}
+      AUTH0_SPA_CLIENT_ID: ${AUTH0_SPA_CLIENT_ID-FhO0DQMKfZ5ZtLynAxWlUVgau22avwhn}
     depends_on:
       db:
         condition: service_healthy

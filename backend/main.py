@@ -57,7 +57,7 @@ from backend.db import create_db_engine, create_session_factory
 from backend.errors import register_error_handlers
 from backend.logging_config import configure_logging
 from backend.middleware import RequestContextMiddleware
-from backend.routes import health, users
+from backend.routes import health, ui, users
 from backend.settings import Settings
 
 
@@ -111,5 +111,6 @@ def create_app(
     # 6. wire the routes
     app.include_router(health.router)
     app.include_router(users.router)
+    ui.install_ui(app, settings)
 
     return app
