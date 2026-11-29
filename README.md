@@ -1,11 +1,8 @@
 # p2t-user-management
 
-Containerized user-records REST API for the P2T Coding Challenge, built with
-FastAPI, PostgreSQL 17 and Python 3.12. This README covers the current stage
-only: the PostgreSQL-backed Docker Compose stack, the complete user CRUD API
-with birth-state filtering, Auth0 access tokens with role-based permissions,
-health/readiness checks, structured logging and CI. The browser UI is added
-in a later stage. Use synthetic data only.
+Manage synthetic user records through a React interface or the FastAPI REST API.
+Docker Compose runs the UI and API on the same origin and stores records in PostgreSQL 17.
+Auth0 Universal Login authenticates reviewers. FastAPI checks permissions on every user request.
 
 ## Prerequisites
 
@@ -20,16 +17,21 @@ in a later stage. Use synthetic data only.
 docker compose up --build
 ```
 
-The API verifies tokens issued by the project's Auth0 tenant. Its two public
-values (not secrets) are Compose defaults, so no `.env` is needed:
+Open [the user directory](http://127.0.0.1:8000) and choose **Sign in**.
+Use the Administrator or Viewer account provided privately. Both
+`http://127.0.0.1:8000` and `http://localhost:8000` are registered with Auth0.
+Use the same origin throughout a session.
+
+Compose supplies the public reviewer settings on first start.
 
 | Setting | Value |
 | ------- | ----- |
 | `AUTH0_DOMAIN` | `dev-mwbwrg14mkwp65gz.us.auth0.com` |
 | `AUTH0_AUDIENCE` | `https://p2t-user-management/api` |
+| `AUTH0_SPA_CLIENT_ID` | `FhO0DQMKfZ5ZtLynAxWlUVgau22avwhn` |
 | Postman client ID (public PKCE client, no secret) | `mbpOJ99JCLaux3ed6775j2Df9vL6cvBw` |
 
-To use another tenant, set both variables in the environment or an untracked
+To use another tenant, set all three Auth0 variables in the environment or an untracked
 `.env` (copy `.env.example`). An empty or invalid value stops the API at
 startup; there is no unauthenticated mode.
 
@@ -54,7 +56,20 @@ change them, edit the same `.env`. The API is published on `127.0.0.1` only.
 uv sync --locked
 ```
 
-## API (current stage)
+## Browser interface
+
+The directory shows records returned by the API. Use **All birth states** to filter.
+Administrators can add, edit and delete records. Viewers can read and filter them.
+Canceling a deletion keeps the record. A successful write reloads the active filter,
+and a failed form submission keeps its input so you can correct it.
+
+The browser fetches `/ui-config.json` at startup. The Auth0 React SDK uses
+Authorization Code with PKCE, keeps access tokens in memory and requests no
+refresh token. Reloading asks the SDK to recover the Auth0 session. Browsers that
+block the session cookie may prompt for sign-in again. **Log out** returns to
+the same local origin. For local frontend checks see [the frontend README](frontend/README.md).
+
+## API
 
 Every `/api/users` request needs `Authorization: Bearer <Auth0 access token>`
 with the permission shown. The Auth0 **Viewer** role grants `read:users`; the
@@ -185,7 +200,7 @@ The API needs a PostgreSQL 17 database and the Auth0 values. Point
 export DATABASE_URL='postgresql+psycopg://USER:PASSWORD@127.0.0.1:5432/DBNAME'
 export AUTH0_DOMAIN='dev-mwbwrg14mkwp65gz.us.auth0.com' AUTH0_AUDIENCE='https://p2t-user-management/api'
 uv run --locked alembic upgrade head
-uv run --locked uvicorn --factory backend.main:create_app
+uv run --locked uvicorn --factory backend.main:create_app --no-access-log
 ```
 
 Uvicorn listens on `http://127.0.0.1:8000` by default. In another terminal:
@@ -208,6 +223,7 @@ in the repository root. Invalid values stop the app at startup.
 | `DATABASE_URL` | none (required)           | SQLAlchemy URL, must use `postgresql+psycopg://` and name a database |
 | `AUTH0_DOMAIN` | none (required; Compose supplies the reviewer tenant) | Auth0 tenant (or custom domain) host name only; the issuer `https://<domain>/` and JWKS URL are derived from it |
 | `AUTH0_AUDIENCE` | none (required; Compose supplies the reviewer API) | Identifier of the Auth0 API the tokens must be issued for |
+| `AUTH0_SPA_CLIENT_ID` | Compose supplies the reviewer SPA | Public client ID for browser sign-in. Optional for API-only development. |
 
 Migrations (`alembic upgrade head`) read the same settings, so they need the
 Auth0 values too.
@@ -244,7 +260,7 @@ ending in `_test`. The command can be repeated; running `pytest` without
 `-m 'not integration'` outside that container fails the integration tests with
 that explanation.
 
-HTTP smoke check against the production image: health and readiness, docs,
+HTTP smoke check against the production image covers the root HTML, compiled script and stylesheet, public runtime configuration, health, readiness, docs,
 and that every protected operation refuses requests without a valid token
 (401, or 503 if the tenant is unreachable; never 2xx). The production image
 trusts only the configured tenant's keys, so the protected CRUD lifecycle runs
@@ -259,8 +275,8 @@ docker compose -p p2t-smoke down -v
 ```
 
 GitHub Actions (`.github/workflows/ci.yml`) runs these on every pull request and
-every push to `main`, in three jobs: lint, format and unit tests; the
-integration suite; and the image build with the HTTP smoke check. The Docker
+every push to `main`. The four jobs cover backend lint, format and unit tests, the
+React build and browser suite, PostgreSQL integration, and production-image HTTP smoke. The Docker
 jobs always tear their Compose project down, even when a step fails.
 
 ## Project layout
@@ -277,9 +293,11 @@ backend/
   middleware.py    request IDs, per-request log line, safe 503/500
   logging_config.py JSON stdout logging with sanitized exceptions
   us_states.py     the 50 accepted U.S. state abbreviations
+  routes/ui.py     public SPA settings, root HTML and compiled browser assets
   routes/health.py GET /healthz liveness, GET /readyz database readiness
   routes/users.py  /api/users create, list/filter, get, replace, delete (thin HTTP layer)
   services/user_service.py user operations and transaction boundaries
+frontend/          React, Auth0 SDK, Vite and browser tests
 migrations/        Alembic environment and revisions (alembic.ini at the root)
 docker/            container entrypoint (migrate, then start Uvicorn)
 Dockerfile         locked dependency install + non-root runtime image

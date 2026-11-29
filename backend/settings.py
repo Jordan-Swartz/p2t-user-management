@@ -102,6 +102,9 @@ class Settings(BaseSettings):
     # identifier of the Auth0 API the access tokens must be issued for
     auth0_audience: str = Field(min_length=1, max_length=MAX_AUTH0_AUDIENCE_LENGTH)
 
+    # Public PKCE SPA identifier. API-only installations can omit it.
+    auth0_spa_client_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,128}$")
+
     @field_validator("auth0_domain")
     @classmethod
     def require_bare_host_name(cls, value: str) -> str:
