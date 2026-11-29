@@ -20,9 +20,11 @@
 #                           revision, platform, non-root, health, readiness,
 #                           UI, 401 without a valid token
 #
-# Pull request run (only when image-related files change): builds each
-# platform locally and runs the same verify-image.sh on the candidate image.
-# Nothing is pushed and no package permission is granted.
+# Pull request run (when anything that goes into the image, or the files that
+# run and verify it, changes): builds each platform locally and runs the same
+# verify-image.sh on the candidate image. Nothing is pushed and no package
+# permission is granted. GitHub matches these paths against the whole pull
+# request diff, not only the latest push.
 #
 # Live sign-in and protected CRUD with real Auth0 tokens stay a human check
 # (Jordan Gate); no token or reviewer credential is ever used here.
@@ -37,16 +39,27 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      # image build definition and locked dependencies
       - Dockerfile
       - .dockerignore
-      - compose.yaml
-      - compose.release.yaml
-      - docker/**
-      - scripts/**
       - pyproject.toml
       - uv.lock
+      - .python-version
+      # backend source and migrations copied into the runtime image
+      - backend/**
+      - migrations/**
+      - alembic.ini
+      - docker/**
+      # frontend source compiled into the runtime image
       - frontend/package.json
       - frontend/package-lock.json
+      - frontend/index.html
+      - frontend/src/**
+      - frontend/public/**
+      # how the image is run and verified
+      - compose.yaml
+      - compose.release.yaml
+      - scripts/**
       - .github/workflows/release.yml
 
 # least privilege by default; publish alone adds packages:write
