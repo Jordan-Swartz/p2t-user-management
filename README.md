@@ -289,7 +289,7 @@ This project followed a human-led, AI-assisted software engineering process that
 ### AI Agency — Controlled Implementation
 
 - **Claude Code — Opus 5.5 (Medium):** Used for controlled agentic development through a structured, phased implementation plan. Each phase was governed by build prompts, architectural constraints, and explicit acceptance criteria, with subagents delegated specific implementation responsibilities. A persistent `CLAUDE.md` established my engineering standards for modularity, encapsulation, separation of concerns, code readability, documentation, testing, security, and Git practices. Development followed an incremental build → test → verify → commit → push workflow. At the end of each phase, I then personally reviewed the code, evaluated technical decisions, conducted additional testing, and approved and merged the pull request before authorizing the next phase.
-- **Codex — Astra 6.2 (High):** Used for frontend implementation based on my Figma design, detailed build prompt, functional requirements, and established backend architecture.
+- **Codex — Astra 6.2 (High):** Used for frontend implementation based on my [Figma design](https://www.figma.com/design/YZISh3ZCU8QnhUoGCzhPP8/P2T---User-Management-UI?node-id=0-1&t=IvTs8m5TiB9shNWg-1), detailed build prompt, functional requirements, and established backend architecture.
 
 Agentic development was deliberately constrained to defined implementation phases rather than unrestricted end-to-end execution.
 
